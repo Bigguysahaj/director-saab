@@ -67,6 +67,51 @@ describe("projectStageKeypoints", () => {
     expect(out.contacts).toEqual([[0, 1]]);
   });
 
+  it("omits a missing head and still projects the joints that exist", () => {
+    const { m } = buildRig([0, 0, 0]);
+    delete m.joints.head;
+    const figure = projectStageKeypoints(cameraLookingAtOrigin(), [m], [1920, 960]).figures[0];
+    expect(figure.depth).toBeNaN();
+    expect(figure.keypoints.head).toBeUndefined();
+    expect(figure.keypoints.nose).toBeUndefined();
+    expect(figure.keypoints.left_shoulder![0]).toBeGreaterThan(0.5);
+    expect(figure.keypoints.left_ankle).toBeDefined();
+  });
+
+  it("puts the nose in front of the head for a camera-facing figure", () => {
+    const kp = projectStageKeypoints(cameraLookingAtOrigin(), [buildRig([0, 0, 0]).m], [1920, 960]).figures[0].keypoints;
+    expect(kp.nose![0]).toBeCloseTo(kp.head![0]);
+    expect(kp.nose).not.toEqual(kp.head);
+  });
+
+  it("counts a head-sphere touch and a torso touch without requiring arms", () => {
+    const headAt = (x: number, color: string): StageMannequin => {
+      const root = new THREE.Group();
+      root.position.set(x, 0, 0);
+      const head = new THREE.Group();
+      root.add(head);
+      return { color, joints: { head } };
+    };
+    const heads = projectStageKeypoints(cameraLookingAtOrigin(), [
+      headAt(0, "#c65d3b"),
+      headAt(0.3, "#3b6b5c"), // 0.30 apart, inside 0.15 + 0.15 + 0.02
+      headAt(2, "#c9a13b"),
+    ], [1920, 960]);
+    expect(heads.contacts).toEqual([[0, 1]]);
+    expect(heads.figures[0].keypoints.left_shoulder).toBeUndefined();
+
+    const torso = (x: number, color: string) => {
+      const { m } = buildRig([x, 0, 0], 0, color);
+      for (const joint of ["leftElbow", "rightElbow", "leftHand", "rightHand", "leftKnee", "rightKnee", "leftFoot", "rightFoot"] as const) {
+        delete m.joints[joint];
+      }
+      return m;
+    };
+    // 0.35 apart: torso radii meet (0.20 + 0.20 + 0.02), head radii do not (0.32).
+    const bodies = projectStageKeypoints(cameraLookingAtOrigin(), [torso(0, "#c65d3b"), torso(0.35, "#3b6b5c")], [1920, 960]);
+    expect(bodies.contacts).toEqual([[0, 1]]);
+  });
+
   it("measures segment distance", () => {
     const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
     expect(segmentDistance(v(0, 0, 0), v(1, 0, 0), v(0, 1, 0), v(1, 1, 0))).toBeCloseTo(1);
