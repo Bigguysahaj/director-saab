@@ -100,5 +100,23 @@ describe("castStore candidate sheets", () => {
     expect(m.candidates).toHaveLength(1);
     expect((await readMemberFile(projectId, id, m.candidates![0])).toString()).toBe("main");
   });
+
+  it("keeps the previous sheet when a jpeg replacement fails, and drops the old file when it succeeds", async () => {
+    const { projectId, id } = await sheetMember();
+    const before = (await readRoster(projectId)).find((m) => m.id === id)!;
+    await expect(updateMember(projectId, id, { sheetDataUrl: "https://example.com/sheet.jpg" })).rejects.toThrow(/data URL/);
+    const afterFail = (await readRoster(projectId)).find((m) => m.id === id)!;
+    expect(afterFail.sheet).toBe(before.sheet);
+    expect(afterFail.candidates ?? []).toEqual([]);
+    expect((await readMemberFile(projectId, id, before.sheet!)).toString()).toBe("main");
+
+    const jpeg = `data:image/jpeg;base64,${Buffer.from("new-sheet").toString("base64")}`;
+    const replaced = await updateMember(projectId, id, { sheetDataUrl: jpeg });
+    expect(replaced.sheet).toBe("sheet.jpg");
+    expect((await readMemberFile(projectId, id, "sheet.jpg")).toString()).toBe("new-sheet");
+    await expect(readMemberFile(projectId, id, "sheet.png")).rejects.toThrow();
+    expect(replaced.candidates).toHaveLength(1);
+    expect((await readMemberFile(projectId, id, replaced.candidates![0])).toString()).toBe("main");
+  });
 });
 

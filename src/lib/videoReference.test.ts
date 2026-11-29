@@ -48,6 +48,7 @@ describe("pickRecorderMimeType", () => {
     expect(pickRecorderMimeType((t) => t.startsWith("video/mp4"))).toEqual({ mimeType: "video/mp4;codecs=avc1", ext: "mp4", seedanceReady: true });
     expect(pickRecorderMimeType((t) => t === "video/mp4")).toEqual({ mimeType: "video/mp4", ext: "mp4", seedanceReady: true });
     expect(pickRecorderMimeType((t) => t.startsWith("video/webm")).seedanceReady).toBe(false);
+    expect(pickRecorderMimeType(() => false)).toEqual({ mimeType: "video/webm", ext: "webm", seedanceReady: false });
   });
 });
 
