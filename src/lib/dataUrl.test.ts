@@ -22,6 +22,22 @@ describe("parseDataUrl", () => {
   it("rejects a non-data URL", () => {
     expect(parseDataUrl("https://example.com/a.png", "jpg")).toBeNull();
   });
+
+  it("rejects a data URL that is not base64", () => {
+    expect(parseDataUrl("data:image/png,cGhvdG8=", "jpg")).toBeNull();
+    expect(parseDataUrl("data:image/png;base64", "jpg")).toBeNull();
+  });
+
+  it("decodes base64 that contains whitespace", () => {
+    expect(parseDataUrl("data:image/png;base64,cGhv dG8=", "jpg")?.buffer.toString()).toBe("photo");
+  });
+
+  it("keeps the extension the hosted reference URL will be named with", () => {
+    expect(parseDataUrl("data:audio/mpeg;base64,QQ==", "bin")).toMatchObject({ mime: "audio/mpeg", ext: "mp3" });
+    expect(parseDataUrl("data:video/quicktime;base64,QQ==", "bin")).toMatchObject({ mime: "video/quicktime", ext: "mov" });
+    expect(parseDataUrl("data:image/gif;base64,QQ==", "jpg")).toMatchObject({ mime: "image/gif", ext: "gif" });
+    expect(parseDataUrl("data:image/webp;base64,QQ==", "jpg")).toMatchObject({ mime: "image/webp", ext: "webp" });
+  });
 });
 
 describe("contentType", () => {

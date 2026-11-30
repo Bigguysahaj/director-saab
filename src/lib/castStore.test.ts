@@ -100,5 +100,75 @@ describe("castStore candidate sheets", () => {
     expect(m.candidates).toHaveLength(1);
     expect((await readMemberFile(projectId, id, m.candidates![0])).toString()).toBe("main");
   });
+
+  it("will not delete or promote the main sheet as a candidate", async () => {
+    const { projectId, id } = await sheetMember();
+    const sheet = (await readRoster(projectId)).find((m) => m.id === id)!.sheet!;
+    await expect(updateMember(projectId, id, { deleteCandidate: sheet })).rejects.toThrow(/not found/);
+    await expect(updateMember(projectId, id, { promoteCandidate: sheet })).rejects.toThrow(/not found/);
+    expect((await readMemberFile(projectId, id, sheet)).toString()).toBe("main");
+    expect((await readRoster(projectId)).find((m) => m.id === id)!.candidates ?? []).toEqual([]);
+  });
+});
+
+const jpeg = (text: string) => `data:image/jpeg;base64,${Buffer.from(text).toString("base64")}`;
+
+describe("cast image files", () => {
+  it("replaces a close-up in place and leaves the sheet, candidates, and a sibling alone", async () => {
+    const { activeId } = await listProjects();
+    const ana = await createMember(activeId, "Ana");
+    const ben = await createMember(activeId, "Ben");
+    await updateMember(activeId, ana.id, { sheetDataUrl: png("sheet"), closeupDataUrl: png("face"), addCandidateDataUrl: png("cand") });
+    await updateMember(activeId, ben.id, { closeupDataUrl: png("ben-face") });
+
+    const updated = await updateMember(activeId, ana.id, { closeupDataUrl: jpeg("face-2") });
+    expect(updated.closeup).toBe("closeup.jpg");
+    expect(updated.sheet).toBe("sheet.png");
+    expect(updated.candidates).toHaveLength(1);
+    expect((await readMemberFile(activeId, ana.id, "closeup.jpg")).toString()).toBe("face-2");
+    await expect(readMemberFile(activeId, ana.id, "closeup.png")).rejects.toThrow();
+    expect((await readMemberFile(activeId, ana.id, updated.sheet!)).toString()).toBe("sheet");
+    expect((await readMemberFile(activeId, ana.id, updated.candidates![0])).toString()).toBe("cand");
+    expect((await readMemberFile(activeId, ben.id, "closeup.png")).toString()).toBe("ben-face");
+
+    await expect(updateMember(activeId, ana.id, { closeupDataUrl: "https://example.com/face.jpg" })).rejects.toThrow(/data URL/);
+    const after = (await readRoster(activeId)).find((m) => m.id === ana.id)!;
+    expect(after.closeup).toBe("closeup.jpg");
+    expect(after.sheet).toBe("sheet.png");
+    expect(after.candidates).toEqual(updated.candidates);
+    expect((await readMemberFile(activeId, ana.id, "closeup.jpg")).toString()).toBe("face-2");
+  });
+
+  it("a new photo drops generated shots and keeps the supplied sheet, close-up, and candidates", async () => {
+    const { activeId } = await listProjects();
+    const member = await createMember(activeId, "Ana");
+    await updateMember(activeId, member.id, {
+      photoDataUrl: png("photo"),
+      sheetDataUrl: png("sheet"),
+      closeupDataUrl: png("face"),
+      addCandidateDataUrl: png("cand"),
+      shots: { front: { image: png("shot"), cost: 0.01, model: "m" } },
+    });
+
+    const updated = await updateMember(activeId, member.id, { photoDataUrl: jpeg("photo-2") });
+    expect(updated.photo).toBe("photo.jpg");
+    expect(updated.shots).toEqual({});
+    expect((await readMemberFile(activeId, member.id, "photo.jpg")).toString()).toBe("photo-2");
+    await expect(readMemberFile(activeId, member.id, "photo.png")).rejects.toThrow();
+    await expect(readMemberFile(activeId, member.id, "front.png")).rejects.toThrow();
+    expect((await readMemberFile(activeId, member.id, updated.sheet!)).toString()).toBe("sheet");
+    expect((await readMemberFile(activeId, member.id, updated.closeup!)).toString()).toBe("face");
+    expect((await readMemberFile(activeId, member.id, updated.candidates![0])).toString()).toBe("cand");
+  });
+
+  it("a failed shot upload leaves the existing shot on the roster", async () => {
+    const { activeId } = await listProjects();
+    const member = await createMember(activeId, "Ana");
+    await updateMember(activeId, member.id, { shots: { front: { image: png("shot"), cost: 1, model: "m" } } });
+    await expect(updateMember(activeId, member.id, { shots: { front: { image: "https://example.com/a.png", cost: 2 } } })).rejects.toThrow(/data URL/);
+    const saved = (await readRoster(activeId)).find((m) => m.id === member.id)!;
+    expect(saved.shots.front).toMatchObject({ file: "front.png", cost: 1, model: "m" });
+    expect((await readMemberFile(activeId, member.id, "front.png")).toString()).toBe("shot");
+  });
 });
 

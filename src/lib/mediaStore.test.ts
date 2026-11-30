@@ -96,6 +96,15 @@ describe("mediaStore local", () => {
     expect(await readFile(path.join(root, "media", "other", NAME))).toEqual(bytes);
   });
 
+  it("treats a missing file as already deleted and still throws when the path is not a file", async () => {
+    const { mediaStore } = await import("./mediaStore");
+    const store = mediaStore();
+    await expect(store.delete(KEY)).resolves.toBeUndefined();
+    await mkdir(path.join(root, "media", "proj", NAME), { recursive: true });
+    await expect(store.delete(KEY)).rejects.toThrow();
+    expect(await readdir(path.join(root, "media", "proj", NAME))).toEqual([]);
+  });
+
   it("delete rejects traversal and leaves files outside media untouched", async () => {
     const { mediaStore } = await import("./mediaStore");
     await mkdir(path.join(root, "projects"));

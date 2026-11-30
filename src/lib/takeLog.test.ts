@@ -168,7 +168,10 @@ describe("takeLog", () => {
   });
 
   it("rejects ids that could escape the takes folder", async () => {
-    await expect(logSubmittedTake({ id: "../evil", request })).rejects.toThrow();
+    await expect(logSubmittedTake({ id: "../evil", request })).rejects.toThrow(/Invalid take id/);
+    await expect(logSubmittedTake({ id: "job/1", request })).rejects.toThrow(/Invalid take id/);
+    await expect(readTake("..")).rejects.toThrow(/Invalid take id/);
+    expect(await readdir(root)).toEqual([]);
   });
 
   describe("video names", () => {
