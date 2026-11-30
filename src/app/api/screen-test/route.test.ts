@@ -104,6 +104,28 @@ describe("POST /api/screen-test", () => {
     expect(promptSent()).toBe(base);
   });
 
+  it("drops blank and non-string cast images before numbering references", async () => {
+    await post({
+      prompt: "Ana hands Ben a letter",
+      cast: [
+        { name: "Ana", images: [A1, "", 5, A2] },
+        { name: "Ben", images: [B1] },
+      ],
+    });
+    expect(refs()).toEqual([A1, A2, B1]);
+    expect(promptSent()).toContain("Ana is shown in reference images 1–2");
+    expect(promptSent()).toContain("Ben is shown in reference image 3");
+    expect(vi.mocked(saveScreenTest).mock.calls[0][2]).toMatchObject({ inputs: { kind: "cast", cast: ["Ana", "Ben"], image: false } });
+  });
+
+  it("does not append a director's note when the stage prompt is blank", async () => {
+    const cast = [{ name: "Ana", colorLabel: "burnt orange", images: [A1] }];
+    const base = buildScreenTestPrompt([{ name: "Ana", colorLabel: "burnt orange", imageCount: 1 }]);
+    expect((await post({ stagePhoto: P, cast, prompt: "  \n" })).status).toBe(200);
+    expect(promptSent()).toBe(base);
+    expect(promptSent()).not.toContain("DIRECTOR'S NOTE");
+  });
+
   it("rejects bad input", async () => {
     for (const body of [
       { image: IMG, stagePhoto: P, prompt: "x" },
@@ -111,7 +133,10 @@ describe("POST /api/screen-test", () => {
       { image: IMG },
       { cast: [{ name: "Ana", images: [A1] }], prompt: "" },
       { cast: [{ name: "Ana", images: [] }], prompt: "x" },
+      { cast: [{ name: "Ana", images: ["", 5] }], prompt: "x" },
+      { cast: [{ name: "Ana", images: A1 }], prompt: "x" },
       { stagePhoto: P, cast: [{ name: "Ana", images: [A1] }] },
+      { stagePhoto: P, cast: [{ name: "Ana", colorLabel: "", images: [A1] }] },
     ]) {
       expect((await post(body)).status, JSON.stringify(body)).toBe(400);
     }

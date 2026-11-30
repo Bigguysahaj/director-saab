@@ -37,7 +37,7 @@ describe("POST /api/image-edit", () => {
   });
 
   it("rejects bad input", async () => {
-    for (const b of [{ prompt: "x" }, { image, prompt: "" }, { image, prompt: "x", model: "" }, { image, prompt: "x", model: 42 }]) {
+    for (const b of [{ prompt: "x" }, { image, prompt: "" }, { image, prompt: "  \n" }, { image, prompt: "x", model: "" }, { image, prompt: "x", model: 42 }]) {
       expect((await post(b)).status).toBe(400);
     }
     expect(generateImage).not.toHaveBeenCalled();
