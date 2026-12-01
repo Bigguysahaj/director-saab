@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHARACTER_SHEET_SHOTS } from "@/lib/characterSheet";
 import { Audition } from "./Audition";
 
 const GEMINI = "google/gemini-3.1-flash-lite-image";
@@ -47,7 +48,10 @@ function setup(overrides: Partial<Member> = {}) {
 }
 
 beforeEach(() => { try { localStorage.clear(); } catch {} });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 async function picker() {
   await screen.findByRole("option", { name: /Seedream 5.0 Flash/ });
@@ -180,6 +184,118 @@ describe("Audition supplied sheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete candidate" }));
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]).toEqual({ deleteCandidate: "candidate-abc.png" });
+  });
+});
+
+const rosterMember = {
+  id: "m1", name: "Ana", photo: "/photo.png", shots: {} as Record<string, { image: string; cost: number; model?: string }>,
+  stageColor: null, sheet: "", closeup: "", candidates: [] as string[],
+};
+
+describe("Audition character sheet crop", () => {
+  it("saves a row-major crop and splits the billed cost across every shot", async () => {
+    const draws: { sx: number; sy: number; sw: number; sh: number }[] = [];
+    let cell = 0;
+    vi.stubGlobal("Image", class {
+      width = 90;
+      height = 90;
+      onload: null | (() => void) = null;
+      set src(_value: string) { queueMicrotask(() => this.onload?.()); }
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({
+      clearRect() {},
+      drawImage(_img: unknown, sx: number, sy: number, sw: number, sh: number) {
+        draws.push({ sx, sy, sw, sh });
+      },
+    }) as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(() => `data:image/jpeg;base64,c${cell++}`);
+
+    const patches: { shots?: Record<string, { image: string; cost: number; model?: string }> }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+      if (url === "/api/projects") return json({ projects: [{ id: "p1", name: "P1" }], activeId: "p1" });
+      if (url.startsWith("/api/cast?")) return json([rosterMember]);
+      if (url === "/api/image-models") return json({ models: [{ id: GEMINI, label: "Gemini", provider: "Google", tagline: "", maxInputReferences: 3 }], default: GEMINI });
+      if (url === "/photo.png") return { ok: true, blob: async () => new Blob(["P"], { type: "image/png" }) } as Response;
+      if (url === "/api/character-sheet") return json({ image: "data:image/jpeg;base64,GRID", cost: 0.01, model: GEMINI });
+      if (url.startsWith("/api/cast/m1") && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        patches.push(body);
+        return json({ ...rosterMember, shots: body.shots });
+      }
+      return json({});
+    });
+    render(<Audition />);
+    fireEvent.click(await screen.findByRole("button", { name: "Generate character sheet" }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    const shots = patches[0].shots!;
+    expect(Object.keys(shots)).toEqual(CHARACTER_SHEET_SHOTS.map((shot) => shot.id));
+    expect(draws).toEqual([0, 1, 2].flatMap((row) => [0, 1, 2].map((col) => ({ sx: col * 30, sy: row * 30, sw: 30, sh: 30 }))));
+    expect(shots["angle-front"]).toMatchObject({ image: "data:image/jpeg;base64,c0", model: GEMINI });
+    expect(shots["expression-neutral"].image).toBe("data:image/jpeg;base64,c4");
+    expect(shots["expression-surprised"].image).toBe("data:image/jpeg;base64,c8");
+    const costs = Object.values(shots).map((shot) => shot.cost);
+    expect(costs.every((cost) => cost === costs[0])).toBe(true);
+    expect(costs.reduce((sum, cost) => sum + cost, 0)).toBeCloseTo(0.01);
+    expect(await screen.findByText("spent $0.01")).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Front" }).getAttribute("src")).toBe("data:image/jpeg;base64,c0");
+    expect(screen.getByRole("img", { name: "Surprised" }).getAttribute("src")).toBe("data:image/jpeg;base64,c8");
+  });
+
+  it("leaves existing shots in place when the grid image cannot be decoded", async () => {
+    vi.stubGlobal("Image", class {
+      onerror: null | (() => void) = null;
+      set src(_value: string) { queueMicrotask(() => this.onerror?.()); }
+    });
+    const member = { ...rosterMember, shots: { "angle-front": { image: "/front.png", cost: 0.2 } } };
+    const patches: unknown[] = [];
+    let sheetCalls = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+      if (url === "/api/projects") return json({ projects: [{ id: "p1", name: "P1" }], activeId: "p1" });
+      if (url.startsWith("/api/cast?")) return json([member]);
+      if (url === "/api/image-models") return json({ models: [{ id: GEMINI, label: "Gemini", provider: "Google", tagline: "", maxInputReferences: 3 }], default: GEMINI });
+      if (url === "/photo.png") return { ok: true, blob: async () => new Blob(["P"], { type: "image/png" }) } as Response;
+      if (url === "/api/character-sheet") { sheetCalls += 1; return json({ image: "data:image/jpeg;base64,GRID", cost: 0.09, model: GEMINI }); }
+      if (init?.method === "PATCH") patches.push(JSON.parse(String(init.body)));
+      return json(member);
+    });
+    render(<Audition />);
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate sheet" }));
+    await waitFor(() => {
+      expect(sheetCalls).toBe(1);
+      expect(screen.queryByRole("button", { name: "Generating…" })).toBeNull();
+    });
+    expect(patches).toEqual([]);
+    expect(screen.getByRole("img", { name: "Front" }).getAttribute("src")).toBe("/front.png");
+    expect(screen.getByText("spent $0.20")).toBeTruthy();
+  });
+});
+
+describe("Audition cast from other projects", () => {
+  it("keeps a loaded project when another project's roster fails", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+      if (url === "/api/projects") return json({
+        projects: [{ id: "p1", name: "P1" }, { id: "p2", name: "Pilot" }, { id: "p3", name: "Broken" }],
+        activeId: "p1",
+      });
+      if (url === "/api/cast?project=p1") return json([]);
+      if (url === "/api/cast?project=p2") return json([{ ...rosterMember, id: "m2", name: "Bea", photo: "" }]);
+      if (url === "/api/cast?project=p3") return json({ error: "unreadable" }, 500);
+      if (url === "/api/image-models") return json({ models: [{ id: GEMINI, label: "Gemini", provider: "Google", tagline: "", maxInputReferences: 3 }], default: GEMINI });
+      return json({});
+    });
+    render(<Audition />);
+    const row = await screen.findByTestId("available-cast");
+    expect(screen.getAllByTestId("available-cast")).toHaveLength(1);
+    expect(row.textContent).toContain("Bea");
+    expect(row.textContent).toContain("Pilot");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
