@@ -9,6 +9,17 @@ vi.mock("@/lib/openrouter", () => ({
   isConfigured: () => true,
   createVideoJob: vi.fn(async () => ({ id: "job-1", polling_url: "x", status: "pending" })),
 }));
+const logging = vi.hoisted(() => ({ fail: false }));
+vi.mock("@/lib/takeLog", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/takeLog")>("@/lib/takeLog");
+  return {
+    ...actual,
+    logSubmittedTake: (async (...args: Parameters<typeof actual.logSubmittedTake>) => {
+      if (logging.fail) throw new Error("disk full");
+      return actual.logSubmittedTake(...args);
+    }) as typeof actual.logSubmittedTake,
+  };
+});
 
 import { createVideoJob } from "@/lib/openrouter";
 import type { GenerateRequest } from "@/lib/types";
@@ -20,6 +31,7 @@ const b64 = (s: string) => Buffer.from(s).toString("base64");
 beforeEach(async () => {
   root = await mkdtemp(path.join(tmpdir(), "director-generate-"));
   vi.stubEnv("DIRECTOR_DATA_DIR", root);
+  logging.fail = false;
 });
 
 afterEach(async () => {
@@ -59,5 +71,22 @@ describe("POST /api/generate", () => {
     );
     expect(urls).toHaveLength(4);
     for (const url of urls) expect(url.startsWith("https://")).toBe(true);
+  });
+
+  it("returns the paid job when take logging fails", async () => {
+    vi.stubEnv("PUBLIC_MEDIA_BASE_URL", "https://director.example.ngrok.app");
+    logging.fail = true;
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await post(body);
+      const payload = await res.json();
+      expect(res.status).toBe(202);
+      expect(payload).toMatchObject({ id: "job-1", status: "pending" });
+      expect(payload.error).toBeUndefined();
+      expect(createVideoJob).toHaveBeenCalled();
+      expect(error.mock.calls.flat().join(" ")).toContain("job-1");
+    } finally {
+      error.mockRestore();
+    }
   });
 });

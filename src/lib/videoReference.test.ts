@@ -33,6 +33,26 @@ describe("buildInputReferences", () => {
     ]);
   });
 
+  it("accepts a signed URL whose extension comes before the query or fragment", () => {
+    const video = "https://media.example.com/takes/clip.MP4?X-Amz-Signature=abc.def&token=1";
+    const audio = "https://media.example.com/voice.wav#t=1";
+    expect(buildInputReferences({
+      video: { url: video, seconds: 8 },
+      audio: { url: audio, seconds: 6 },
+      images: ["https://media.example.com/a.png"],
+    })).toEqual([
+      { type: "video_url", video_url: { url: video } },
+      { type: "image_url", image_url: { url: "https://media.example.com/a.png" } },
+      { type: "audio_url", audio_url: { url: audio } },
+    ]);
+  });
+
+  it("rejects a video URL that never names an mp4 or mov", () => {
+    expect(() => buildInputReferences({
+      video: { url: "https://media.example.com/download?id=1", seconds: 8 },
+    })).toThrow(/mp4|mov/i);
+  });
+
   it("enforces Seedance 2.x limits", () => {
     expect(() => buildInputReferences({ audio: aud })).toThrow(/audio/i); // audio needs an image or video
     expect(() => buildInputReferences({ video: { ...vid, url: "data:video/webm;base64,AAAA" } })).toThrow(/mp4|mov/i);

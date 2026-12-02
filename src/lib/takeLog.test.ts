@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -144,6 +144,24 @@ describe("takeLog", () => {
 
     await recordTakeResult("job-retry", { status: "completed" }, async () => new Response("video-out"));
     expect((await readTake("job-retry")).output).toMatch(/\.mp4$/);
+  });
+
+  it("clears the error when a failed take later completes", async () => {
+    await logSubmittedTake({ id: "job-recover", request });
+    await recordTakeResult("job-recover", { status: "failed", error: "content policy" }, vi.fn());
+
+    await recordTakeResult("job-recover", { status: "completed", cost: 0.21 }, async () => new Response("video-out"));
+
+    const take = await readTake("job-recover");
+    expect(take).toMatchObject({ status: "completed", cost: 0.21, error: null });
+    expect((await readFile(path.join(takeDir("job-recover"), take.output!))).toString()).toBe("video-out");
+  });
+
+  it("numbers the next take when a sibling folder is not a take id", async () => {
+    await logSubmittedTake({ id: "job-1", request, project: "gini-first-vid" });
+    await mkdir(path.join(root, "takes", "not a take"));
+    await logSubmittedTake({ id: "job-2", request, project: "gini-first-vid" });
+    expect((await readTake("job-2")).takeNumber).toBe(2);
   });
 
   it("records a failed take with its error and no output", async () => {
