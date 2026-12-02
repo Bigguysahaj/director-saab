@@ -39,6 +39,17 @@ describe("interpolatePose", () => {
     const partial: Keyframe[] = [{ time: 0, position: [0, 0, 0], rotation: [0, 0, 0], pose: { spine: [0.5, 0, 0] } as never }];
     expect(interpolatePose(partial, 0)!.leftLeg).toEqual(DEFAULT_POSE.leftLeg);
   });
+
+  it("stays finite when two pose keyframes share a time", () => {
+    const same: Keyframe[] = [
+      { time: 1, position: [0, 0, 0], rotation: [0, 0, 0], pose: bent },
+      { time: 1, position: [1, 0, 0], rotation: [0, 0, 0], pose: DEFAULT_POSE },
+    ];
+    const at = interpolatePose(same, 1)!;
+    expect(at.spine[0]).toBeCloseTo(0.6);
+    expect(Object.values(at).every((joint) => joint.every(Number.isFinite))).toBe(true);
+    expect(interpolatePose(same, 2)!.spine.every(Number.isFinite)).toBe(true);
+  });
 });
 
 describe("upsertKeyframe with a pose", () => {

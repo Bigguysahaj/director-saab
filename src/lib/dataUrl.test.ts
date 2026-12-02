@@ -31,4 +31,14 @@ describe("contentType", () => {
     expect(contentType("mp4")).toBe("video/mp4");
     expect(contentType("xyz")).toBe("application/octet-stream");
   });
+
+  it("maps the playback types a take or screen test can serve", () => {
+    expect(contentType("clip.webm")).toBe("video/webm");
+    expect(contentType("clip.WEBM")).toBe("video/webm");
+    expect(contentType("voice.wav")).toBe("audio/wav");
+    expect(contentType("line.mp3")).toBe("audio/mpeg");
+    expect(contentType("sheet.webp")).toBe("image/webp");
+    expect(contentType("anim.gif")).toBe("image/gif");
+    expect(contentType("noext")).toBe("application/octet-stream");
+  });
 });

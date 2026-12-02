@@ -22,3 +22,13 @@ it("deletes only a keyframe within the selection tolerance", () => {
   expect(deleteKeyframeNear(frames, 1).removed).toBeNull();
   expect(deleteKeyframeNear(frames, 2.01).keyframes).toEqual([frames[0]]);
 });
+it("stays finite when two keyframes share a time", () => {
+  const same: Keyframe[] = [
+    { time: 1, position: [0, 0, 0], rotation: [0, 0, 0] },
+    { time: 1, position: [4, 0, 0], rotation: [0.4, 0, 0] },
+  ];
+  const at = interpolateTransform(same, 1);
+  expect(at?.position).toEqual([0, 0, 0]);
+  expect(at?.rotation.every(Number.isFinite)).toBe(true);
+  expect(interpolateTransform(same, 2)?.position.every(Number.isFinite)).toBe(true);
+});

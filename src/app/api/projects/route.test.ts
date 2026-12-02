@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,5 +54,20 @@ describe("/api/cast?project=", () => {
 
     expect((await getCast(new Request("http://x/api/cast?project=nope"))).status).toBe(404);
     expect((await postCast(json("http://x/api/cast?project=nope", { name: "X" }))).status).toBe(404);
+  });
+
+  it("rejects a cast member with no name and writes nothing", async () => {
+    await getProjects();
+    expect((await postCast(json("http://x/api/cast", {}))).status).toBe(400);
+    expect((await postCast(json("http://x/api/cast", { name: "" }))).status).toBe(400);
+    expect(await (await getCast(new Request("http://x/api/cast"))).json()).toEqual([]);
+  });
+
+  it("does not report a corrupt project list as a missing project", async () => {
+    await getProjects();
+    const file = path.join(root, "projects", "projects.json");
+    await writeFile(file, "{");
+    await expect(getCast(new Request("http://x/api/cast"))).rejects.toThrow();
+    expect(await readFile(file, "utf8")).toBe("{");
   });
 });
