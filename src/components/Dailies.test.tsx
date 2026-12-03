@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dailies } from "./Dailies";
 import type { Take } from "@/lib/types";
 
@@ -11,6 +11,8 @@ const take: Take = {
   createdAt: 1,
   status: "completed",
 };
+
+afterEach(cleanup);
 
 describe("Dailies keep / discard", () => {
   it("PATCHes the take and reflects the choice", async () => {
@@ -30,5 +32,30 @@ describe("Dailies keep / discard", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Discard take" }));
     await waitFor(() => expect(onKept).toHaveBeenCalledWith("job-1", false));
+  });
+
+  it("does not record a keep when the log rejects it or the request fails", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 404 }));
+    const onKept = vi.fn();
+    const { rerender } = render(<Dailies takes={[take]} onSelect={() => {}} onRemove={() => {}} onKept={onKept} />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Keep take" }));
+    });
+    expect(onKept).not.toHaveBeenCalled();
+
+    fetchMock.mockRejectedValue(new Error("offline"));
+    rerender(<Dailies takes={[take]} onSelect={() => {}} onRemove={() => {}} onKept={onKept} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Discard take" }));
+    });
+    expect(onKept).not.toHaveBeenCalled();
+  });
+
+  it("offers keep and discard only after a take has finished", () => {
+    render(<Dailies takes={[{ ...take, status: "failed" }]} onSelect={() => {}} onRemove={() => {}} onKept={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Keep take" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Discard take" })).toBeNull();
+    expect(screen.getByText("failed")).toBeTruthy();
   });
 });
