@@ -1,6 +1,6 @@
 # Image-output evals
 
-Cheap, deterministic, CPU-only checks for the two AI image outputs. CI runs them on stored input/output pairs, with no API calls.
+Cheap, deterministic, CPU-only checks for the two AI image outputs. They compare stored input/output pairs and make no API calls. CI runs them only for some changes; see [When CI runs these](#when-ci-runs-these).
 
 ```sh
 npm run eval:setup        # once: venv in evals/.venv + pinned deps
@@ -11,6 +11,21 @@ npm run eval:live -- sheet --reference path/to/photo.jpg   # OPTIONAL, paid, nee
 ```
 
 Each case declares `expect: pass|fail`. The run exits 1 when a known-good output fails or a known-bad one gets through. The full report goes to `evals/.out/report.json`.
+
+## When CI runs these
+
+`.github/workflows/eval.yml` runs `npm run eval` on pull requests and on pushes to `main`, and only when the change touches one of:
+
+- `evals/**`
+- `package.json`
+- `.github/workflows/checks.yml`
+- `.github/workflows/eval.yml`
+
+Editing screen-test or character-sheet code under `src/` does not start this workflow. Run `npm run eval` locally for those changes. `paths` filters the whole workflow, which is why eval is not a job inside Checks.
+
+The job uses Python 3.12, installs `libgl1`, `libegl1`, and `libgles2`, and caches weights at `evals/.models/` with a key from `evals/models.json`. It times out after 10 minutes. `evals/.out/report.json` is uploaded as `eval-report` only when the job fails, and GitHub keeps that artifact for 7 days. A green run leaves no report artifact. A newer push on the same ref cancels the run in progress. Checks and Eval can run at the same time; they do not cancel each other.
+
+`npm run eval` uses `evals/.venv` when that interpreter exists, and otherwise `python3` on `PATH` (what CI uses after `pip install -r evals/requirements.txt`). If MediaPipe or OpenCV cannot be imported, the script exits 2 and tells you to run `npm run eval:setup`.
 
 ## Models (all permissive, commercial use OK)
 
