@@ -20,6 +20,9 @@ describe("parseScene", () => {
       parseScene([{ ...camera, keyframes: [{ time: 99, position: [0, 0, 0], rotation: [0, 0, 0] }] }])
     ).toThrow(/keyframe/);
     expect(() => parseScene([camera, { ...camera, id: 2 }])).toThrow(/one camera/);
+    expect(() => parseScene([null])).toThrow(/id/);
+    expect(() => parseScene([{ ...camera, id: "1" }])).toThrow(/id/);
+    expect(() => parseScene([{ kind: "box", position: [0, 0, 0], rotation: [0, 0, 0] }])).toThrow(/id/);
     for (const bad of [{ strength: -1 }, { strength: "high" }, { at: -1 }, { at: 99 }, { gust: "yes" }]) {
       expect(() => parseScene([{ ...wind, ...bad }])).toThrow(/strength|gust|\bat\b/);
     }

@@ -17,6 +17,8 @@ export function useVideoModels() {
         setModels(data.models ?? []);
         setLive(Boolean(data.live));
       })
+      // A failed or unreadable catalog leaves the empty list already in state.
+      .catch(() => {})
       .finally(() => active && setLoading(false));
     return () => {
       active = false;
