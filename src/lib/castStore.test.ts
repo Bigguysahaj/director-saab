@@ -1,12 +1,12 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { createMember, readMemberFile, readRoster, toClientMember, updateMember } from "./castStore";
+import { createMember, deleteMember, readMemberFile, readRoster, toClientMember, updateMember } from "./castStore";
 import { listProjects, projectDir } from "./projectStore";
 
 let root: string;
@@ -99,6 +99,24 @@ describe("castStore candidate sheets", () => {
     expect((await readMemberFile(projectId, id, m.sheet!)).toString()).toBe("new");
     expect(m.candidates).toHaveLength(1);
     expect((await readMemberFile(projectId, id, m.candidates![0])).toString()).toBe("main");
+  });
+});
+
+describe("deleteMember", () => {
+  it("leaves the roster and photo in place for an unknown id or a path id", async () => {
+    const { activeId } = await listProjects();
+    const member = await createMember(activeId, "Ana");
+    await updateMember(activeId, member.id, { photoDataUrl: png("photo") });
+
+    await deleteMember(activeId, "cast-missing");
+    expect((await readRoster(activeId)).map((m) => m.id)).toEqual([member.id]);
+    expect((await readMemberFile(activeId, member.id, "photo.png")).toString()).toBe("photo");
+
+    const roster = path.join(projectDir(activeId), "cast", "roster.json");
+    const before = await readFile(roster, "utf8");
+    await expect(deleteMember(activeId, "../evil")).rejects.toThrow(/invalid/i);
+    expect(await readFile(roster, "utf8")).toBe(before);
+    expect((await readMemberFile(activeId, member.id, "photo.png")).toString()).toBe("photo");
   });
 });
 
