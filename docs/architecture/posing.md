@@ -180,7 +180,10 @@ latency, and cost. Structural validity alone is not an accuracy metric.
 asset isolation, persistence, invalid imports, character visibility, UI save/apply,
 storage failure, rig hierarchy and limb movement, and timeline operations.
 `npm run test:e2e` exercises the real stage in Chromium, including save/reload/apply,
-export, deletion, and invalid imports. GitHub Actions runs both on pushes and PRs.
+export, deletion, and invalid imports. The Checks workflow runs `npm run check`
+and these browser tests on pull requests and on pushes to `main`. Image evals
+are a separate workflow and run only when their path filter matches. See the
+README.
 Browser tests use a dedicated port and isolated browser storage, with no model
 calls or paid services. They use the development server; they are not a production
 build or deployment check.

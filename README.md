@@ -77,7 +77,22 @@ uses `npx playwright install --with-deps chromium`. An existing browser can be
 selected through `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. If Next.js is already running,
 set `PLAYWRIGHT_BASE_URL=http://localhost:3000` to reuse it (Next.js locks a project
 to one development server). Tests still use isolated browser storage. Failed browser traces are saved
-in `test-results/`. The GitHub Actions workflow runs the checks and browser tests.
+in `test-results/`.
+
+GitHub Actions runs two workflows. A push to a branch does not start either one
+until a pull request is open. A newer push cancels the in-progress run for that
+workflow and ref.
+
+- **Checks** (`.github/workflows/checks.yml`) runs on every pull request and on
+  pushes to `main`. The job is `npm ci`, `npm run check`, then
+  `npx playwright install --with-deps chromium` and `npm run test:e2e`.
+  `npm run check` does not include the browser tests. Playwright traces upload
+  on every run, including a green job after a flaky retry, and are kept for 7 days.
+- **Eval** (`.github/workflows/eval.yml`) uses the same triggers, but only when
+  the change touches `evals/**`, `package.json`, or either workflow file. A
+  pull request that only edits `src/` does not run the image evals. The report
+  uploads only when that job fails, and is kept for 7 days. See
+  [evals/README.md](evals/README.md).
 
 See [posing architecture and roadmap](docs/architecture/posing.md) for the pose
 pack format, code boundaries, test scope, and future character demeanor and
