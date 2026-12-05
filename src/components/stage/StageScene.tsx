@@ -16,6 +16,15 @@ import {
 import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
 import { SCENE_SCHEMA, parseScene } from "./scene";
 import { FLY_BOOST, FLY_SPEED, MAX_FLY_DELTA, flyStep, hasFlyInput, lookStep, type FlyInput } from "./flyMath";
+import {
+  MAX_FOV,
+  MIN_FOV,
+  apparentSizeConstant,
+  easeInOutCubic,
+  fovForApparentSize,
+  stepDollyTowardFocus,
+  whipDollyDistance,
+} from "./cameraMove";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
 import { Mannequin } from "./Mannequin";
 import { Timeline } from "./Timeline";
@@ -598,10 +607,6 @@ const MOVE_RATES: Record<MoveKind, number> = {
   "roll-left": 24,
   "roll-right": 24,
 };
-const MIN_FOV = 8;
-const MAX_FOV = 100;
-const MIN_DOLLY_DIST = 0.5;
-const MAX_DOLLY_DIST = 10;
 
 type HoldState = {
   kind: MoveKind;
@@ -623,11 +628,6 @@ const WHIP_ROWS = [
 ] as const;
 const WHIP_DURATION_MS = 220;
 const WHIP_PAN_ANGLE_DEG = 45;
-const WHIP_DOLLY_FACTOR = 2; // whip-in halves distance to focus, whip-out doubles it
-
-function easeInOutCubic(t: number) {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
 
 type WhipState = {
   kind: WhipKind;
@@ -711,13 +711,15 @@ function HoldMoveAnimator({
       // moving further in the same fixed forward direction *increased*
       // distance-to-focus while the loop still thought it was dollying in,
       // so it kept pushing forward — a feedback runaway on long holds.
-      const sign = hold.kind === "dolly-zoom-in" ? -1 : 1;
-      const focus = focusRef.current;
-      const dir = dirRef.current.subVectors(focus, camNode.position).normalize();
-      const dist = camNode.position.distanceTo(focus);
-      const newDist = THREE.MathUtils.clamp(dist + sign * rate * delta, MIN_DOLLY_DIST, MAX_DOLLY_DIST);
-      camNode.position.addScaledVector(dir, dist - newDist);
-      cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(hold.k / newDist)), MIN_FOV, MAX_FOV);
+      const newDist = stepDollyTowardFocus(
+        camNode.position,
+        focusRef.current,
+        dirRef.current,
+        hold.kind === "dolly-zoom-in" ? "in" : "out",
+        rate,
+        delta,
+      );
+      cam.fov = fovForApparentSize(hold.k, newDist);
       cam.updateProjectionMatrix();
     }
   });
@@ -759,7 +761,7 @@ function WhipMoveAnimator({
     } else if (whip.k !== undefined && whip.focus && whip.dir) {
       const dist = whip.from + (whip.to - whip.from) * eased;
       camNode.position.copy(whip.focus).addScaledVector(whip.dir, dist);
-      cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(whip.k / dist)), MIN_FOV, MAX_FOV);
+      cam.fov = fovForApparentSize(whip.k, dist);
       cam.updateProjectionMatrix();
     }
 
@@ -1528,7 +1530,7 @@ export function StageScene() {
     if (kind === "dolly-zoom-in" || kind === "dolly-zoom-out") {
       const focus = new THREE.Vector3(0, 1, 0);
       const d0 = camNode.position.distanceTo(focus);
-      state.k = d0 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+      state.k = apparentSizeConstant(d0, cam.fov);
     }
     holdRef.current = state;
     setActiveHoldKind(kind);
@@ -1570,14 +1572,13 @@ export function StageScene() {
       const focus = new THREE.Vector3(0, 1, 0);
       const dir = camNode.position.clone().sub(focus).normalize();
       const d0 = camNode.position.distanceTo(focus);
-      const factor = kind === "whip-dolly-zoom-in" ? 1 / WHIP_DOLLY_FACTOR : WHIP_DOLLY_FACTOR;
-      const to = THREE.MathUtils.clamp(d0 * factor, MIN_DOLLY_DIST, MAX_DOLLY_DIST);
+      const to = whipDollyDistance(d0, kind === "whip-dolly-zoom-in" ? "in" : "out");
       whipRef.current = {
         kind,
         start: performance.now(),
         from: d0,
         to,
-        k: d0 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2),
+        k: apparentSizeConstant(d0, cam.fov),
         focus,
         dir,
       };
