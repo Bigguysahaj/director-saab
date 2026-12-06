@@ -137,6 +137,26 @@ describe("mediaStore R2", () => {
     expect(request.searchParams.get("prefix")).toBe("proj/");
   });
 
+  it("decodes a truncated page token with &amp; last, then lists the next page", async () => {
+    useR2();
+    const encoded = "tok&amp;lt;a&gt;&quot;b&apos;";
+    const decoded = `tok&lt;a>"b'`;
+    const seen: (string | null)[] = [];
+    fetchR2.mockImplementation(async (url: string) => {
+      const token = new URL(url).searchParams.get("continuation-token");
+      seen.push(token);
+      const key = token ? `proj/${SECOND}` : KEY;
+      const truncated = token ? "false" : "true";
+      const next = token ? "" : `<NextContinuationToken>${encoded}</NextContinuationToken>`;
+      return new Response(
+        `<ListBucketResult><IsTruncated>${truncated}</IsTruncated>${next}<Contents><Key>${key}</Key></Contents></ListBucketResult>`,
+      );
+    });
+    const { mediaStore } = await import("./mediaStore");
+    expect(await mediaStore().list("proj")).toEqual([KEY, `proj/${SECOND}`]);
+    expect(seen).toEqual([null, decoded]);
+  });
+
   it("delete sends DeleteObject for the key", async () => {
     useR2();
     const { mediaStore } = await import("./mediaStore");

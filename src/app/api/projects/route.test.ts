@@ -54,5 +54,12 @@ describe("/api/cast?project=", () => {
 
     expect((await getCast(new Request("http://x/api/cast?project=nope"))).status).toBe(404);
     expect((await postCast(json("http://x/api/cast?project=nope", { name: "X" }))).status).toBe(404);
+
+    // No query uses the active project. A blank query or the display name must not.
+    const active = await (await getCast(new Request("http://x/api/cast"))).json();
+    expect(active.map((m: { name: string }) => m.name)).toEqual(["Gini"]);
+    expect((await getCast(new Request("http://x/api/cast?project="))).status).toBe(404);
+    expect((await getCast(new Request("http://x/api/cast?project=Default"))).status).toBe(404);
+    expect(await (await getCast(new Request("http://x/api/cast?project=default"))).json()).toEqual([]);
   });
 });

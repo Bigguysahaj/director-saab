@@ -63,6 +63,16 @@ describe("scene JSON", () => {
     expect(parseScene([{ ...mannequin, keyframes: [kf] }])[0].keyframes?.[0].pose).toBeDefined();
   });
 
+  it("fills missing joints from the neutral pose without sharing its arrays", () => {
+    const kf = { time: 1, position: [0, 0, 0], rotation: [0, 0, 0], pose: { spine: [0.4, 0, 0] } };
+    const pose = parseScene([{ ...mannequin, keyframes: [kf] }])[0].keyframes?.[0].pose;
+    expect(pose?.spine).toEqual([0.4, 0, 0]);
+    expect(pose?.head).toEqual(DEFAULT_POSE.head);
+    expect(pose?.leftArm).toEqual(DEFAULT_POSE.leftArm);
+    pose!.leftArm[2] = 1;
+    expect(DEFAULT_POSE.leftArm[2]).toBe(-0.15);
+  });
+
   it("rejects unknown joints and non-[x, y, z] joint values", () => {
     const bad = (pose: unknown) => [{ ...mannequin, keyframes: [{ time: 1, position: [0, 0, 0], rotation: [0, 0, 0], pose }] }];
     expect(() => parseScene(bad({ tail: [0, 0, 0] }))).toThrow(/joint/);
