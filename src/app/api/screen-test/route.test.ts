@@ -125,6 +125,18 @@ describe("POST /api/screen-test", () => {
     expect(vi.mocked(saveScreenTest).mock.calls.map((c) => c[1])).toEqual([0.034, null]);
   });
 
+  it("treats a whitespace prompt as empty", async () => {
+    expect((await post({ image: IMG, prompt: "   " })).status).toBe(400);
+    expect((await post({ cast: [{ name: "Ana", images: [A1] }], prompt: "   " })).status).toBe(400);
+    expect(generateOpenRouterImage).not.toHaveBeenCalled();
+
+    const cast = [{ name: "Ana", colorLabel: "burnt orange", images: [A1] }];
+    const base = buildScreenTestPrompt([{ name: "Ana", colorLabel: "burnt orange", imageCount: 1 }]);
+    expect((await post({ stagePhoto: P, cast, prompt: "   " })).status).toBe(200);
+    expect(promptSent()).toBe(base);
+    expect(promptSent()).not.toContain("DIRECTOR'S NOTE");
+  });
+
   it("returns a provider error as 502 and saves nothing", async () => {
     vi.mocked(generateOpenRouterImage).mockRejectedValue(new Error("model not found"));
     const res = await post({ image: IMG, prompt: "x" });
