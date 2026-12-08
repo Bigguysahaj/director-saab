@@ -16,6 +16,7 @@ import {
 import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
 import { SCENE_SCHEMA, parseScene } from "./scene";
 import { FLY_BOOST, FLY_SPEED, MAX_FLY_DELTA, flyStep, hasFlyInput, lookStep, type FlyInput } from "./flyMath";
+import { MAX_FOV, MIN_FOV, MOVE_RATES, advancePlayhead, frameDelta, stepFov, stepPitch, stepRoll, stepYaw, whipPanTarget } from "./cameraHold";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
 import { Mannequin } from "./Mannequin";
 import { Timeline } from "./Timeline";
@@ -585,21 +586,6 @@ const MOVE_ROWS = [
   ["pan-left", "pan-right", "Pan / yaw"],
   ["roll-left", "roll-right", "Roll"],
 ] as const;
-// How fast each move progresses per second while held.
-const MOVE_RATES: Record<MoveKind, number> = {
-  "dolly-zoom-in": 2,
-  "dolly-zoom-out": 2,
-  "zoom-in": 14,
-  "zoom-out": 14,
-  "pan-left": 24,
-  "pan-right": 24,
-  "pan-top": 24,
-  "pan-bottom": 24,
-  "roll-left": 24,
-  "roll-right": 24,
-};
-const MIN_FOV = 8;
-const MAX_FOV = 100;
 const MIN_DOLLY_DIST = 0.5;
 const MAX_DOLLY_DIST = 10;
 
@@ -622,7 +608,6 @@ const WHIP_ROWS = [
   ["whip-pan-left", "whip-pan-right", "Pan"],
 ] as const;
 const WHIP_DURATION_MS = 220;
-const WHIP_PAN_ANGLE_DEG = 45;
 const WHIP_DOLLY_FACTOR = 2; // whip-in halves distance to focus, whip-out doubles it
 
 function easeInOutCubic(t: number) {
@@ -679,22 +664,18 @@ function HoldMoveAnimator({
 
     if (hold.kind === "zoom-in" || hold.kind === "zoom-out") {
       // FOV only — a plain optical zoom, camera stays put.
-      const sign = hold.kind === "zoom-in" ? -1 : 1;
-      cam.fov = THREE.MathUtils.clamp(cam.fov + sign * rate * delta, MIN_FOV, MAX_FOV);
+      cam.fov = stepFov(cam.fov, hold.kind, rate, delta);
       cam.updateProjectionMatrix();
     } else if (hold.kind === "pan-left" || hold.kind === "pan-right") {
       // Rotate in place — position/FOV untouched, matches swinging a camera
       // on a fixed tripod head.
-      const sign = hold.kind === "pan-right" ? 1 : -1;
-      camNode.rotation.y += sign * THREE.MathUtils.degToRad(rate * delta);
+      camNode.rotation.y = stepYaw(camNode.rotation.y, hold.kind, rate, delta);
     } else if (hold.kind === "pan-top" || hold.kind === "pan-bottom") {
       // Tilt — same idea as pan, but around the local X axis.
-      const sign = hold.kind === "pan-top" ? 1 : -1;
-      camNode.rotation.x += sign * THREE.MathUtils.degToRad(rate * delta);
+      camNode.rotation.x = stepPitch(camNode.rotation.x, hold.kind, rate, delta);
     } else if (hold.kind === "roll-left" || hold.kind === "roll-right") {
       // Roll — rotate around the local Z axis.
-      const sign = hold.kind === "roll-right" ? 1 : -1;
-      camNode.rotation.z += sign * THREE.MathUtils.degToRad(rate * delta);
+      camNode.rotation.z = stepRoll(camNode.rotation.z, hold.kind, rate, delta);
     } else if ((hold.kind === "dolly-zoom-in" || hold.kind === "dolly-zoom-out") && hold.k !== undefined) {
       // Move along the focus axis while adjusting FOV to compensate, so the
       // focus point stays the same apparent size and the background warps —
@@ -969,7 +950,7 @@ function FlyController({
 function PlaybackDriver({ isPlaying, duration, onFrame }: { isPlaying: boolean; duration: number; onFrame: (delta: number) => void }) {
   useFrame((_, delta) => {
     if (!isPlaying) return;
-    onFrame(Math.min(delta, duration));
+    onFrame(frameDelta(delta, duration));
   });
   return null;
 }
@@ -1559,12 +1540,11 @@ export function StageScene() {
     }
 
     if (kind === "whip-pan-left" || kind === "whip-pan-right") {
-      const sign = kind === "whip-pan-right" ? 1 : -1;
       whipRef.current = {
         kind,
         start: performance.now(),
         from: camNode.rotation.y,
-        to: camNode.rotation.y + sign * THREE.MathUtils.degToRad(WHIP_PAN_ANGLE_DEG),
+        to: whipPanTarget(camNode.rotation.y, kind),
       };
     } else {
       const focus = new THREE.Vector3(0, 1, 0);
@@ -1741,7 +1721,7 @@ export function StageScene() {
             // stop from an effect watching playheadTime — is the intended
             // "notify React from an external system" pattern, not the
             // derived-state-in-an-effect anti-pattern.
-            const next = Math.min(playheadTime + delta, TIMELINE_DURATION);
+            const next = advancePlayhead(playheadTime, delta, TIMELINE_DURATION);
             setPlayheadTime(next);
             if (next >= TIMELINE_DURATION) setIsPlaying(false);
           }}
