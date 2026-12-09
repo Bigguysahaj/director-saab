@@ -41,6 +41,19 @@ export function flyStep(position: THREE.Vector3, quaternion: THREE.Quaternion, i
   position.clamp(FLY_MIN, FLY_MAX);
 }
 
+/** One frame of fly movement, in place. Shift triples speed. `delta` is
+ * capped at MAX_FLY_DELTA so a stalled frame (tab switch, GC hitch) cannot
+ * launch the camera across the room. */
+export function applyFlyFrame(
+  position: THREE.Vector3,
+  quaternion: THREE.Quaternion,
+  input: FlyInput,
+  shift: boolean,
+  delta: number,
+) {
+  flyStep(position, quaternion, input, FLY_SPEED * (shift ? FLY_BOOST : 1), Math.min(delta, MAX_FLY_DELTA));
+}
+
 /** Turns `quaternion` by a mouse drag of (dx, dy) pixels, in place. Yaw is
  * about world-up (so the horizon stays level however the camera is pitched),
  * pitch is about the camera's own X axis and clamped short of straight

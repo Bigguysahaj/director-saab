@@ -42,6 +42,11 @@ describe("pose library persistence and imports", () => {
     expect(posesForCharacter(poses, "actor-a").map((p) => p.id)).toEqual(["shared", "a"]);
     expect(posesForCharacter(poses).map((p) => p.id)).toEqual(["shared"]);
   });
+  it("rejects an imported id that collides with the library instead of overwriting", () => {
+    const existing = [asset("keep")];
+    expect(() => importPoses(existing, pack([asset("incoming")]), () => "keep")).toThrow(/unique/);
+    expect(existing).toEqual([asset("keep")]);
+  });
   it("imports without overwriting existing poses or foreign character assignments", () => {
     const existing = [asset("same")];
     const result = importPoses(existing, pack([asset("same", "foreign-actor")]), () => "new-id");

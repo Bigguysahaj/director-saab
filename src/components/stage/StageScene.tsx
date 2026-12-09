@@ -15,7 +15,7 @@ import {
 } from "./types";
 import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
 import { SCENE_SCHEMA, parseScene } from "./scene";
-import { FLY_BOOST, FLY_SPEED, MAX_FLY_DELTA, flyStep, hasFlyInput, lookStep, type FlyInput } from "./flyMath";
+import { applyFlyFrame, hasFlyInput, lookStep, type FlyInput } from "./flyMath";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
 import { Mannequin } from "./Mannequin";
 import { Timeline } from "./Timeline";
@@ -949,9 +949,8 @@ function FlyController({
     const cameraId = cameraIdRef.current;
     const node = cameraId === null ? undefined : nodesRef.current.get(cameraId);
     if (moving && node && !whipRef.current) {
-      const boost = pressed.has("ShiftLeft") || pressed.has("ShiftRight") ? FLY_BOOST : 1;
-      // capped so a stalled frame (tab switch, GC hitch) can't lurch the camera
-      flyStep(node.position, node.quaternion, i, FLY_SPEED * boost, Math.min(delta, MAX_FLY_DELTA));
+      const shift = pressed.has("ShiftLeft") || pressed.has("ShiftRight");
+      applyFlyFrame(node.position, node.quaternion, i, shift, delta);
     }
     if (wasMoving.current && !moving) onSettledRef.current();
     wasMoving.current = moving;

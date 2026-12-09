@@ -2,9 +2,13 @@ import { test } from "vitest";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import {
+  FLY_BOOST,
   FLY_MAX,
   FLY_MIN,
+  FLY_SPEED,
+  MAX_FLY_DELTA,
   MAX_PITCH,
+  applyFlyFrame,
   flyStep,
   hasFlyInput,
   lookStep,
@@ -71,6 +75,37 @@ test("distance scales with dt and speed; zero input is a no-op", () => {
   assert.ok(p.equals(before));
   assert.equal(hasFlyInput({ forward: 0, right: 0, up: 0 }), false);
   assert.equal(hasFlyInput({ forward: 0, right: -1, up: 0 }), true);
+});
+
+test("a stalled frame cannot launch the camera, and Shift triples that capped step", () => {
+  const q = new THREE.Quaternion();
+  const start = new THREE.Vector3(0, 2, 0);
+  const forward = { forward: 1, right: 0, up: 0 };
+
+  const hitch = start.clone();
+  applyFlyFrame(hitch, q, forward, false, 30);
+  near(hitch.z, -FLY_SPEED * MAX_FLY_DELTA);
+  assert.ok(hitch.z > FLY_MIN.z, "a 30s hitch stays short of the back wall");
+
+  const boostedHitch = start.clone();
+  applyFlyFrame(boostedHitch, q, forward, true, 30);
+  near(boostedHitch.z, -FLY_SPEED * FLY_BOOST * MAX_FLY_DELTA);
+  assert.ok(boostedHitch.z > FLY_MIN.z);
+
+  const frame = start.clone();
+  applyFlyFrame(frame, q, forward, false, 1 / 60);
+  near(frame.z, -FLY_SPEED / 60);
+  const boostedFrame = start.clone();
+  applyFlyFrame(boostedFrame, q, forward, true, 1 / 60);
+  near(boostedFrame.z, (-FLY_SPEED * FLY_BOOST) / 60);
+
+  const atCap = start.clone();
+  applyFlyFrame(atCap, q, forward, false, MAX_FLY_DELTA);
+  near(atCap.z, hitch.z);
+
+  const idle = start.clone();
+  applyFlyFrame(idle, q, { forward: 0, right: 0, up: 0 }, true, 30);
+  assert.ok(idle.equals(start));
 });
 
 test("the camera can't leave the room: floor, ceiling, walls", () => {
