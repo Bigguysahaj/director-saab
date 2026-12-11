@@ -2,6 +2,8 @@
 
 A minimal, cinematic front end for AI video generation over [OpenRouter's video API](https://openrouter.ai/docs/guides/overview/multimodal/video-generation) — Seedance 2.5 first, but the model picker is driven live from OpenRouter's `/api/v1/videos/models` catalog, so anything else OpenRouter adds there (Veo, Hailuo, Wan, Grok Imagine, ...) shows up automatically.
 
+A film is a project. The cast, the Dailies strip, and the take log follow the active project. The stage layout and the Screen Test history do not. See [projects](docs/architecture/projects.md).
+
 ## Setup
 
 ```bash
