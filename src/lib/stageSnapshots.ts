@@ -10,6 +10,19 @@ import { SCENE_SCHEMA } from "@/components/stage/scene";
 // Bump the suffix if SceneObject's shape ever changes, so old saved layouts
 // are ignored instead of crashing on load.
 export const STAGE_LAYOUT_KEY = "director-stage-layout-v3";
+
+/** The saved layout is a bare objects array. Empty, wrapped, or unreadable
+ * saves are ignored so the stage keeps its built-in set instead of crashing. */
+export function parseSavedLayout(raw: string | null): unknown[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  } catch {
+    // corrupted storage
+  }
+  return null;
+}
 const SNAPSHOTS_KEY = "director-stage-snapshots-v1";
 export const MAX_SNAPSHOTS = 20;
 

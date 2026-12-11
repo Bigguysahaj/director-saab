@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { resolvePose } from "../../lib/poses/model";
-import { KEYFRAME_EPSILON, type Keyframe, type MannequinPose, type Vec3 } from "./types";
+import { KEYFRAME_EPSILON, type Keyframe, type MannequinPose, type SceneObject, type Vec3 } from "./types";
 
 function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
   return [
@@ -97,4 +97,31 @@ export function deleteKeyframeNear(keyframes: Keyframe[] | undefined, time: numb
   }
   if (!nearest || nearestDist >= KEYFRAME_EPSILON) return { keyframes, removed: null };
   return { keyframes: keyframes.filter((k) => k !== nearest), removed: nearest };
+}
+
+/** Dropping the last key freezes the object on that stop. Dropping the last
+ * pose key keeps that pose as the static one, so the figure does not jump
+ * back to an older pose. Returns null when nothing is within range. */
+export function objectAfterKeyframeDelete(object: SceneObject, time: number): SceneObject | null {
+  const { keyframes, removed } = deleteKeyframeNear(object.keyframes, time);
+  if (!removed) return null;
+  const pose = removed.pose && !keyframes.some((k) => k.pose) ? resolvePose(removed.pose) : object.pose;
+  if (keyframes.length === 0) {
+    return { ...object, keyframes: undefined, position: removed.position, rotation: removed.rotation, pose };
+  }
+  return { ...object, keyframes, pose };
+}
+
+/** A pose edit on an unkeyed figure writes the static pose. Once any key
+ * carries a pose, the static pose is never shown, so the edit is stored as
+ * a key at `time` and the interpolated move is left alone. */
+export function objectAfterPoseEdit(
+  object: SceneObject,
+  time: number,
+  edit: (current: MannequinPose) => MannequinPose,
+): SceneObject {
+  const pose = edit(interpolatePose(object.keyframes, time) ?? resolvePose(object.pose));
+  if (!object.keyframes?.some((k) => k.pose)) return { ...object, pose };
+  const at = interpolateTransform(object.keyframes, time)!;
+  return { ...object, keyframes: upsertKeyframe(object.keyframes, time, at.position, at.rotation, pose) };
 }

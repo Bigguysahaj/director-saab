@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { MAX_SNAPSHOTS, saveStageSnapshot, stageSpecForClip } from "./stageSnapshots";
+import { MAX_SNAPSHOTS, parseSavedLayout, saveStageSnapshot, stageSpecForClip } from "./stageSnapshots";
 
 const LAYOUT_KEY = "director-stage-layout-v3";
 const layout = (x: number) => [{ id: 1, kind: "box", position: [x, 0, 0], rotation: [0, 0, 0] }];
@@ -41,6 +41,15 @@ describe("stage snapshots", () => {
       expect(stageSpecForClip(localStorage, name).stage).not.toBeNull();
     }
     expect(stageSpecForClip(localStorage, "stage-clip-17001.mp4").stage).toBeNull();
+  });
+
+  it("keeps a saved objects array and ignores empty, wrapped, or corrupt saves", () => {
+    expect(parseSavedLayout(JSON.stringify(layout(1)))).toEqual(layout(1));
+    expect(parseSavedLayout(null)).toBeNull();
+    expect(parseSavedLayout("")).toBeNull();
+    expect(parseSavedLayout("[]")).toBeNull();
+    expect(parseSavedLayout("{")).toBeNull();
+    expect(parseSavedLayout(JSON.stringify({ schema: "director-stage-scene/v1", objects: layout(1) }))).toBeNull();
   });
 
   it("notes a missing spec for renamed or unknown clips", () => {

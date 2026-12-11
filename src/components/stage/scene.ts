@@ -43,3 +43,13 @@ export function parseScene(data: unknown): SceneObject[] {
     o.keyframes ? { ...o, keyframes: o.keyframes.map((k: { pose?: Partial<MannequinPose> }) => (k.pose ? { ...k, pose: resolvePose(k.pose) } : k)) } : o
   ) as SceneObject[];
 }
+
+/** Built-in layout ids stay below 1000. New props start at 1000, or just past the highest id already on stage. */
+export function initialNextId(ids: readonly number[]): number {
+  return Math.max(1000, ...ids.map((id) => id + 1));
+}
+
+/** An imported scene can contain ids above the current counter. Never move the counter backwards. */
+export function advanceNextId(current: number, ids: readonly number[]): number {
+  return Math.max(current, ...ids.map((id) => id + 1));
+}

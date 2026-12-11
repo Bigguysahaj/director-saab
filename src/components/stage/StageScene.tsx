@@ -13,8 +13,8 @@ import {
   type SceneObject,
   type Vec3,
 } from "./types";
-import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
-import { SCENE_SCHEMA, parseScene } from "./scene";
+import { interpolatePose, interpolateTransform, objectAfterKeyframeDelete, objectAfterPoseEdit, upsertKeyframe } from "./keyframes";
+import { advanceNextId, initialNextId, SCENE_SCHEMA, parseScene } from "./scene";
 import { FLY_BOOST, FLY_SPEED, MAX_FLY_DELTA, flyStep, hasFlyInput, lookStep, type FlyInput } from "./flyMath";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
 import { Mannequin } from "./Mannequin";
@@ -25,7 +25,8 @@ import { JOINTS, resolvePose } from "@/lib/poses/model";
 import { projectStageKeypoints, type StageMannequin } from "@/lib/stageKeypoints";
 import { fitAspect, pickRecorderMimeType } from "@/lib/videoReference";
 import { Inventory } from "./Inventory";
-import { STAGE_LAYOUT_KEY, saveStageSnapshot } from "@/lib/stageSnapshots";
+import { inventoryItem, PURSE_SIZE } from "./inventoryItem";
+import { parseSavedLayout, STAGE_LAYOUT_KEY, saveStageSnapshot } from "@/lib/stageSnapshots";
 
 const BACKDROP_COLOR = "#e8e2d6";
 // Chroma green for keying the captured clip in an editor.
@@ -75,7 +76,6 @@ const PROP_COLOR = "#2a2a28";
 const PALETTE = STAGE_PALETTE.map((c) => c.hex);
 const DEFAULT_SIZE = { box: 0.8, ball: 0.5 };
 // Handbag scale next to the ~1.75-unit mannequin.
-const PURSE_SIZE = { height: 0.3, length: 0.45, breadth: 0.2 };
 const PURSE_WALL = 0.012;
 const DEFAULT_FOV = 50;
 // Opt-in "+ Keypoints" toggle: when on, Capture photo also downloads the eval
@@ -1001,13 +1001,9 @@ function TransformReadout({ mode, position, rotation, label }: { mode: "translat
 function loadSavedObjects(): SceneObject[] {
   if (typeof window === "undefined") return INITIAL_OBJECTS;
   try {
-    const saved = localStorage.getItem(STAGE_LAYOUT_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
+    return (parseSavedLayout(localStorage.getItem(STAGE_LAYOUT_KEY)) as SceneObject[] | null) ?? INITIAL_OBJECTS;
   } catch {
-    // corrupted or inaccessible storage — fall back to the default layout
+    // inaccessible storage — fall back to the default layout
   }
   return INITIAL_OBJECTS;
 }
@@ -1225,7 +1221,7 @@ export function StageScene() {
   // Ctrl is tracked on window rather than read from the gizmo's mouse event,
   // since TransformControls' onMouseDown doesn't forward the source PointerEvent.
   const ctrlHeld = useRef(false);
-  const nextId = useRef(Math.max(1000, ...objects.map((o) => o.id + 1)));
+  const nextId = useRef(initialNextId(objects.map((o) => o.id)));
   useEffect(() => {
     const handleKeydown = (e: KeyboardEvent) => {
       ctrlHeld.current = e.ctrlKey;
@@ -1319,7 +1315,7 @@ export function StageScene() {
   async function importScene(file: File) {
     try {
       const loaded = parseScene(JSON.parse(await file.text()));
-      nextId.current = Math.max(nextId.current, ...loaded.map((o) => o.id + 1));
+      nextId.current = advanceNextId(nextId.current, loaded.map((o) => o.id));
       setObjects(loaded);
       setSelectedId(null);
       setGizmoMode("translate");
@@ -1391,37 +1387,7 @@ export function StageScene() {
 
   function addFromInventory(kind: "box" | "ball" | "purse" | "mannequin" | "wind") {
     const id = nextId.current++;
-    const base: SceneObject = {
-      id,
-      kind,
-      position: [0, 0, 2],
-      rotation: [0, 0, 0],
-      color: PALETTE[id % PALETTE.length],
-    };
-    if (kind === "box") {
-      base.position = [0, newSize / 2, 2];
-      base.size = newSize;
-      base.length = newLength;
-      base.breadth = newBreadth;
-    } else if (kind === "ball") {
-      base.position = [0, newSize, 2];
-      base.size = newSize;
-    } else if (kind === "purse") {
-      // fixed handbag scale; the Size/L/B inputs are box-scale. Lifted onto
-      // the floor's top face (y=0.1) so the opening isn't partly buried.
-      base.position = [0, 0.1, 2];
-      base.size = PURSE_SIZE.height;
-      base.length = PURSE_SIZE.length;
-      base.breadth = PURSE_SIZE.breadth;
-    }
-    else if (kind === "wind") {
-      delete base.color;
-      base.strength = 0.5;
-      base.gust = false;
-      base.at = 0;
-    }
-    // mannequin stands at y=0 — its own geometry is already floor-relative,
-    // and its rest pose defaults inside the Mannequin component
+    const base = inventoryItem(kind, id, { size: newSize, length: newLength, breadth: newBreadth });
     setObjects((prev) => [...prev, base]);
     setInventoryOpen(false);
     setSelectedId(id);
@@ -1474,10 +1440,7 @@ export function StageScene() {
     setObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selectedId) return o;
-        const pose = edit(poseAtPlayhead(o));
-        if (!o.keyframes?.some((k) => k.pose)) return { ...o, pose };
-        const at = interpolateTransform(o.keyframes, playheadTime)!;
-        return { ...o, keyframes: upsertKeyframe(o.keyframes, playheadTime, at.position, at.rotation, pose) };
+        return objectAfterPoseEdit(o, playheadTime, edit);
       })
     );
   }
@@ -1614,22 +1577,13 @@ export function StageScene() {
 
   function deleteKeyframe() {
     if (!selected) return;
-    const { keyframes, removed } = deleteKeyframeNear(selected.keyframes, playheadTime);
-    if (!removed) return;
-    setObjects((prev) =>
-      prev.map((o) => {
-        if (o.id !== selected.id) return o;
-        // Likewise for the pose track: when its last key goes, keep that
-        // pose as the static one instead of reverting to an old static pose.
-        const pose = removed.pose && !keyframes.some((k) => k.pose) ? resolvePose(removed.pose) : o.pose;
-        if (keyframes.length === 0) {
-          // last keyframe gone — freeze at its pose so the object doesn't
-          // jump back to whatever the base position/rotation used to be
-          return { ...o, keyframes: undefined, position: removed.position, rotation: removed.rotation, pose };
-        }
-        return { ...o, keyframes, pose };
-      })
-    );
+    setObjects((prev) => {
+      const current = prev.find((o) => o.id === selected.id);
+      if (!current) return prev;
+      const next = objectAfterKeyframeDelete(current, playheadTime);
+      if (!next) return prev;
+      return prev.map((o) => (o.id === selected.id ? next : o));
+    });
   }
 
   const frame = frameLock && lookingThrough && stageSize ? fitAspect(stageSize.width, stageSize.height, FRAME_ASPECT) : null;
