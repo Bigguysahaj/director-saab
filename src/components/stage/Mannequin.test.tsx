@@ -49,6 +49,30 @@ describe("mannequin rig", () => {
     expect(point(bent.leftArm).distanceTo(point(neutral.leftArm))).toBeLessThan(1e-8);
     expect(point(bent.rightHand).distanceTo(point(neutral.rightHand))).toBeLessThan(1e-8);
   });
+  it("keeps viewer-left joints on -X so screen-test keypoints can swap to anatomical left", () => {
+    const { joints } = rig();
+    expect(point(joints.leftArm).x).toBeLessThan(-0.2);
+    expect(point(joints.rightArm).x).toBeGreaterThan(0.2);
+    expect(point(joints.leftLeg).x).toBeLessThan(0);
+    expect(point(joints.rightLeg).x).toBeGreaterThan(0);
+  });
+  it("fills a partial pose and keeps a torso lean or one knee bend off the other limbs", () => {
+    const partial = rig({ leftElbow: [-1.4, 0, 0] } as MannequinPose);
+    expect(partial.joints.head.rotation.toArray().slice(0, 3)).toEqual([0, 0, 0]);
+    expect(point(partial.joints.leftHand).distanceTo(point(rig().joints.leftHand))).toBeGreaterThan(0.2);
+
+    const neutral = rig().joints;
+    const leaned = rig(resolvePose({ spine: [0.8, 0, 0] })).joints;
+    expect(point(leaned.head).distanceTo(point(neutral.head))).toBeGreaterThan(0.15);
+    expect(point(leaned.leftArm).distanceTo(point(neutral.leftArm))).toBeGreaterThan(0.1);
+    expect(point(leaned.leftLeg).distanceTo(point(neutral.leftLeg))).toBeLessThan(1e-8);
+    expect(point(leaned.leftFoot).distanceTo(point(neutral.leftFoot))).toBeLessThan(1e-8);
+
+    const knee = rig(resolvePose({ rightKnee: [1.2, 0, 0] })).joints;
+    expect(point(knee.rightFoot).distanceTo(point(neutral.rightFoot))).toBeGreaterThan(0.15);
+    expect(point(knee.rightLeg).distanceTo(point(neutral.rightLeg))).toBeLessThan(1e-8);
+    expect(point(knee.leftFoot).distanceTo(point(neutral.leftFoot))).toBeLessThan(1e-8);
+  });
   it("selects every joint through its body part handler", () => {
     const rendered = rig();
     for (const joint of JOINTS) { rendered.handlers[joint]({ stopPropagation() {} }); expect(rendered.selected()).toBe(joint); }
