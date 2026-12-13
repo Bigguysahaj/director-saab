@@ -13,6 +13,7 @@ import { Viewer } from "./Viewer";
 import { Dailies } from "./Dailies";
 import { SendTake, type SubmittedTake } from "./SendTake";
 import { ProjectPicker } from "./ProjectPicker";
+import { viewerAspect as frameFor } from "./viewerAspect";
 
 function pickDefault<T>(options: T[]): T | undefined {
   return options[Math.floor(options.length / 2)] ?? options[0];
@@ -167,9 +168,13 @@ export function Studio() {
     setPrompt(take.prompt);
   }
 
-  const viewerAspect = pendingId
-    ? takes.find((t) => t.id === pendingId)?.aspectRatio ?? aspectRatio ?? "16:9"
-    : (state.status !== "idle" ? submitted?.aspectRatio : undefined) ?? aspectRatio ?? "16:9";
+  const viewerAspect = frameFor({
+    pending: pendingId !== null,
+    pendingAspect: takes.find((t) => t.id === pendingId)?.aspectRatio,
+    controlAspect: aspectRatio,
+    status: state.status,
+    submittedAspect: submitted?.aspectRatio,
+  });
   const viewerStatus = pendingId
     ? takes.find((t) => t.id === pendingId)?.status ?? "idle"
     : state.status;

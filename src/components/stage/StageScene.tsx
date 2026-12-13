@@ -13,7 +13,9 @@ import {
   type SceneObject,
   type Vec3,
 } from "./types";
+import { duplicateSceneObject } from "./duplicate";
 import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
+import { togglePlayback } from "./playback";
 import { SCENE_SCHEMA, parseScene } from "./scene";
 import { FLY_BOOST, FLY_SPEED, MAX_FLY_DELTA, flyStep, hasFlyInput, lookStep, type FlyInput } from "./flyMath";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
@@ -1437,7 +1439,7 @@ export function StageScene() {
   // "left behind" one are just whichever mesh instance ends up where.
   function handleGizmoMouseDown() {
     if (!ctrlHeld.current || !selected || !canDuplicate) return;
-    const clone: SceneObject = { ...selected, id: nextId.current++ };
+    const clone = duplicateSceneObject(selected, nextId.current++);
     setObjects((prev) => [...prev, clone]);
   }
 
@@ -1586,8 +1588,9 @@ export function StageScene() {
   }
 
   function togglePlay() {
-    if (!isPlaying && playheadTime >= TIMELINE_DURATION) setPlayheadTime(0);
-    setIsPlaying((p) => !p);
+    const next = togglePlayback(isPlaying, playheadTime, TIMELINE_DURATION);
+    setPlayheadTime(next.time);
+    setIsPlaying(next.isPlaying);
   }
 
   /** Captures the selected object's current live transform (its dragged

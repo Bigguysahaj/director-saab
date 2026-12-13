@@ -33,4 +33,14 @@ describe("imageProvider", () => {
     expect(imageProvider("modelark/seedream-4-5-251128")).toBe(generateArkImage);
     expect(imageProvider("google/gemini-3.1-flash-lite-image")).toBe(generateOpenRouterImage);
   });
+
+  it("uses Ark without an OpenRouter key, and OpenRouter without an Ark key", () => {
+    vi.stubEnv("ARK_API_KEY", "ark");
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    expect(imageProvider("modelark/seedream-4-5-251128")).toBe(generateArkImage);
+
+    vi.stubEnv("ARK_API_KEY", "");
+    vi.stubEnv("OPENROUTER_API_KEY", "or");
+    expect(imageProvider("google/gemini-3.1-flash-lite-image")).toBe(generateOpenRouterImage);
+  });
 });
