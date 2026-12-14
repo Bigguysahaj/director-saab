@@ -14,6 +14,8 @@ import {
   type Vec3,
 } from "./types";
 import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
+import { holdPressed, whipPressed } from "./moveSession";
+import { windAt, windStrength } from "./windControl";
 import { SCENE_SCHEMA, parseScene } from "./scene";
 import { FLY_BOOST, FLY_SPEED, MAX_FLY_DELTA, flyStep, hasFlyInput, lookStep, type FlyInput } from "./flyMath";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
@@ -1515,16 +1517,14 @@ export function StageScene() {
     const camNode = nodes.current.get(cameraId);
     const cam = cameraFovRef.current;
     if (!camNode || !cam) return;
-    if (holdRef.current?.kind === kind) return;
-
-    // A hold and a whip both drive the same camera node directly — starting
-    // one while the other is mid-flight would fight over its position/FOV.
+    const next = holdPressed({ hold: holdRef.current?.kind ?? null, whip: whipRef.current?.kind ?? null }, kind);
+    if (!next) return;
     if (whipRef.current) {
       whipRef.current = null;
       setActiveWhipKind(null);
     }
 
-    const state: HoldState = { kind };
+    const state: HoldState = { kind: next.hold };
     if (kind === "dolly-zoom-in" || kind === "dolly-zoom-out") {
       const focus = new THREE.Vector3(0, 1, 0);
       const d0 = camNode.position.distanceTo(focus);
@@ -1551,7 +1551,8 @@ export function StageScene() {
     const camNode = nodes.current.get(cameraId);
     const cam = cameraFovRef.current;
     if (!camNode || !cam) return;
-    if (whipRef.current) return; // let the current whip finish before starting another
+    const next = whipPressed({ hold: holdRef.current?.kind ?? null, whip: whipRef.current?.kind ?? null }, kind);
+    if (!next) return; // let the current whip finish before starting another
 
     if (holdRef.current) {
       holdRef.current = null;
@@ -2097,7 +2098,7 @@ export function StageScene() {
                     <input
                       type="number" min={0} step={0.1}
                       value={selected.strength ?? 0.5}
-                      onChange={(e) => updateWind({ strength: Math.max(0, Number(e.target.value) || 0) })}
+                      onChange={(e) => updateWind({ strength: windStrength(e.target.value) })}
                       className="w-11 bg-transparent px-1 text-fg outline-none"
                     />
                   </label>
@@ -2110,7 +2111,7 @@ export function StageScene() {
                     <input
                       type="number" min={0} max={TIMELINE_DURATION} step={0.1}
                       value={selected.at ?? 0}
-                      onChange={(e) => updateWind({ at: Math.min(TIMELINE_DURATION, Math.max(0, Number(e.target.value) || 0)) })}
+                      onChange={(e) => updateWind({ at: windAt(e.target.value) })}
                       className="w-11 bg-transparent px-1 text-fg outline-none"
                     />
                     s
