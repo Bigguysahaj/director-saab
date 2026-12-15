@@ -72,5 +72,7 @@ describe("projectStageKeypoints", () => {
     expect(segmentDistance(v(0, 0, 0), v(1, 0, 0), v(0, 1, 0), v(1, 1, 0))).toBeCloseTo(1);
     expect(segmentDistance(v(0, 0, 0), v(1, 0, 0), v(0.5, -1, 0.5), v(0.5, 1, 0.5))).toBeCloseTo(0.5);
     expect(segmentDistance(v(0, 0, 0), v(0, 0, 0), v(3, 4, 0), v(3, 4, 0))).toBeCloseTo(5);
+    // The infinite lines meet past the end of the first segment; contact uses the endpoint.
+    expect(segmentDistance(v(0, 0, 0), v(1, 0, 0), v(2, 1, 0), v(2, 2, 0))).toBeCloseTo(Math.sqrt(2));
   });
 });

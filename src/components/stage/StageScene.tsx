@@ -26,6 +26,7 @@ import { projectStageKeypoints, type StageMannequin } from "@/lib/stageKeypoints
 import { fitAspect, pickRecorderMimeType } from "@/lib/videoReference";
 import { Inventory } from "./Inventory";
 import { STAGE_LAYOUT_KEY, saveStageSnapshot } from "@/lib/stageSnapshots";
+import { BACKDROP_WALL, backdropCover } from "./backdropCover";
 
 const BACKDROP_COLOR = "#e8e2d6";
 // Chroma green for keying the captured clip in an editor.
@@ -44,15 +45,9 @@ function ImageBackdropWall({ url }: { url: string }) {
       if (cancelled) return t.dispose();
       t.colorSpace = THREE.SRGBColorSpace;
       const img = t.image as { width: number; height: number };
-      const wallAspect = 12 / 8;
-      const imgAspect = img.width / img.height;
-      if (imgAspect > wallAspect) {
-        t.repeat.set(wallAspect / imgAspect, 1);
-        t.offset.set((1 - t.repeat.x) / 2, 0);
-      } else {
-        t.repeat.set(1, imgAspect / wallAspect);
-        t.offset.set(0, (1 - t.repeat.y) / 2);
-      }
+      const cover = backdropCover(img.width, img.height);
+      t.repeat.set(cover.repeat[0], cover.repeat[1]);
+      t.offset.set(cover.offset[0], cover.offset[1]);
       tex = t;
       setTexture(t);
     });
@@ -65,8 +60,8 @@ function ImageBackdropWall({ url }: { url: string }) {
   // doesn't recompile its shader, so it would render without the texture.
   if (!texture) return null;
   return (
-    <mesh position={[0, 4, -2.89]}>
-      <planeGeometry args={[12, 8]} />
+    <mesh position={[0, BACKDROP_WALL.height / 2, -2.89]}>
+      <planeGeometry args={[BACKDROP_WALL.width, BACKDROP_WALL.height]} />
       <meshBasicMaterial key={texture.uuid} map={texture} toneMapped={false} />
     </mesh>
   );
