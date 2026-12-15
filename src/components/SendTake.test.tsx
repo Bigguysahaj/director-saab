@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SendTake } from "./SendTake";
+import { pickDuration, SendTake } from "./SendTake";
 import type { VideoModel } from "@/lib/types";
 
 const model: VideoModel = {
@@ -62,6 +62,17 @@ async function submitTake() {
 
 const videoReference = { type: "video_url", video_url: { url: "data:video/mp4;base64,Vg==" } };
 const imageReference = (base64: string) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${base64}` } });
+
+describe("pickDuration", () => {
+  it("uses the first option before a clip length is known, and none when the model has no durations", () => {
+    expect(pickDuration([4, 6, 8])).toBe(4);
+    expect(pickDuration([], 5)).toBeUndefined();
+  });
+
+  it("covers a zero-length clip with the shortest option", () => {
+    expect(pickDuration([4, 6, 8], 0)).toBe(4);
+  });
+});
 
 describe("SendTake reference images", () => {
   it("appends images from separate picks in @Image order", async () => {

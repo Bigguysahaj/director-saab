@@ -85,7 +85,7 @@ function promptHint(hasImages: boolean, hasAudio: boolean): string {
   return `${parts.join(", ")}.`;
 }
 
-function pickDuration(options: number[], seconds?: number): number | undefined {
+export function pickDuration(options: number[], seconds?: number): number | undefined {
   if (!options.length) return undefined;
   if (seconds === undefined) return options[0];
   return options.find((d) => d >= Math.round(seconds)) ?? options[options.length - 1];

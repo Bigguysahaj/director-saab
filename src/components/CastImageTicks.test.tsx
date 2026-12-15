@@ -52,6 +52,17 @@ describe("CastImageTicks", () => {
     expect(onChange.mock.calls.length).toBe(calls);
   });
 
+  it("omits a missing close-up and sends nothing when the member has no image", () => {
+    const onChange = setup(member({ sheet: "/s.png", candidates: ["/k1.png"] }));
+    expect(screen.getAllByRole("button", { name: /^View Ana/ }).map((b) => b.querySelector("img")?.getAttribute("src"))).toEqual(["/s.png", "/k1.png"]);
+    expect(screen.queryByRole("checkbox", { name: "Send Ana close-up" })).toBeNull();
+    expect(onChange).toHaveBeenLastCalledWith(["/s.png"]);
+    cleanup();
+    const empty = setup(member({ name: "Bea" }));
+    expect(screen.queryByRole("checkbox", { name: /^Send Bea/ })).toBeNull();
+    expect(empty).toHaveBeenLastCalledWith([]);
+  });
+
   it("shows the fallback image for a member without a sheet, ticked but untickable", () => {
     const onChange = setup(member({ name: "Ben", photo: "/ben.png", shots: { "angle-front": { image: "/ben-front.png", cost: 0 } } }));
     expect(screen.getAllByRole("button", { name: /^View Ben/ })).toHaveLength(1);
