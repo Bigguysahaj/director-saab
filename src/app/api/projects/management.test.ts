@@ -40,6 +40,23 @@ it('copies and moves members with destination URLs', async () => {
   expect(await readRoster('default')).toEqual([]);
   expect(await readRoster(target.id)).toHaveLength(2);
 });
+it('switches projects without renaming when the body also names a project', async () => {
+  const film = await createProject('Film');
+  await createProject('Other');
+  const switched = await routes.PATCH(request({ activeId: film.id, id: 'default', name: 'Hijacked' }));
+  expect(switched.status).toBe(200);
+  expect(await switched.json()).toMatchObject({ id: film.id, name: 'Film' });
+  expect((await listProjects()).activeId).toBe(film.id);
+  expect((await listProjects()).projects.map(p => p.name)).toEqual(['Default', 'Film', 'Other']);
+
+  const missing = await routes.PATCH(request({ activeId: 'no-such-project' }));
+  expect(missing.status).toBe(404);
+  expect((await missing.json()).error).toMatch(/not found/i);
+  const after = await listProjects();
+  expect(after.activeId).toBe(film.id);
+  expect(after.projects.map(p => p.name)).toEqual(['Default', 'Film', 'Other']);
+});
+
 it('rejects invalid transfer requests', async () => {
   await listProjects();
   const member = await createMember('default', 'Asha');

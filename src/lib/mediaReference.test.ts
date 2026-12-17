@@ -104,6 +104,40 @@ describe("publishDataReferences", () => {
     ].sort());
   });
 
+  it("publishes copies and leaves the caller's data URLs for the take log", async () => {
+    const video = `data:video/mp4;base64,${Buffer.from("clip").toString("base64")}`;
+    const still = `data:image/png;base64,${Buffer.from("still").toString("base64")}`;
+    const hosted = "https://cdn.example.com/ref.png";
+    const request: GenerateRequest = {
+      model: "m",
+      prompt: "p",
+      input_references: [
+        { type: "video_url", video_url: { url: video } },
+        { type: "image_url", image_url: { url: hosted } },
+      ],
+      frame_images: [{ type: "image_url", frame_type: "first_frame", image_url: { url: still } }],
+    };
+    const out = await publishDataReferences(request, "proj");
+
+    expect(request.input_references).toEqual([
+      { type: "video_url", video_url: { url: video } },
+      { type: "image_url", image_url: { url: hosted } },
+    ]);
+    expect(request.frame_images![0].image_url.url).toBe(still);
+
+    const publishedVideo = out.input_references![0];
+    expect(publishedVideo.type).toBe("video_url");
+    if (publishedVideo.type !== "video_url") return;
+    expect(publishedVideo.video_url.url.startsWith(`${BASE}/api/media/proj/`)).toBe(true);
+    expect(publishedVideo.video_url.url.endsWith(".mp4")).toBe(true);
+    expect(publishedVideo.video_url).not.toBe(request.input_references![0].type === "video_url" ? request.input_references![0].video_url : null);
+    expect(out.input_references![1]).toEqual({ type: "image_url", image_url: { url: hosted } });
+    expect(out.frame_images![0].frame_type).toBe("first_frame");
+    expect(out.frame_images![0].image_url).not.toBe(request.frame_images![0].image_url);
+    expect(out.frame_images![0].image_url.url.startsWith(`${BASE}/api/media/proj/`)).toBe(true);
+    expect(out.frame_images![0].image_url.url.endsWith(".png")).toBe(true);
+  });
+
   it("throws MediaConfigError mentioning R2 when no public https storage is configured", async () => {
     for (const base of [undefined, "http://localhost:3000"]) {
       vi.stubEnv("PUBLIC_MEDIA_BASE_URL", base);
