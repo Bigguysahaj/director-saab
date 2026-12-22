@@ -13,7 +13,7 @@ import {
   type SceneObject,
   type Vec3,
 } from "./types";
-import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
+import { applyCameraMove, deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
 import { SCENE_SCHEMA, parseScene } from "./scene";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
 import { Timeline } from "./Timeline";
@@ -204,6 +204,9 @@ export function StageScene() {
   // Mirrors whipRef for UI highlighting only, same reasoning as activeHoldKind.
   const [activeWhipKind, setActiveWhipKind] = useState<WhipKind | null>(null);
   const [playheadTime, setPlayheadTime] = useState(0);
+  // Latest playhead for window-level handlers that may hold a stale closure.
+  const playheadRef = useRef(0);
+  playheadRef.current = playheadTime;
   const [isPlaying, setIsPlaying] = useState(false);
 
   const canvasEl = useRef<HTMLCanvasElement | null>(null);
@@ -633,7 +636,7 @@ export function StageScene() {
     if (!camNode || !cam) return;
     const position: Vec3 = [camNode.position.x, camNode.position.y, camNode.position.z];
     const rotation: Vec3 = [camNode.rotation.x, camNode.rotation.y, camNode.rotation.z];
-    setObjects((prev) => prev.map((o) => (o.id === cameraId ? { ...o, position, rotation, fov: cam.fov } : o)));
+    setObjects((prev) => prev.map((o) => (o.id === cameraId ? applyCameraMove(o, position, rotation, cam.fov, playheadRef.current) : o)));
   }
 
   // Grabbed on keydown/mousedown. Ignores a repeat trigger for the move
