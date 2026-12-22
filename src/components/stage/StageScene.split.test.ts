@@ -30,3 +30,12 @@ describe("StageScene split (ENG-067)", () => {
     }
   });
 });
+
+describe("recorder state (ENG-069)", () => {
+  it("StageScene replaces the scattered recorder flags with one state", () => {
+    for (const name of ["isRecording", "recordingTake", "autoEnteredCameraView"]) {
+      expect(sceneSource, name).not.toMatch(new RegExp(`\\b${name}\\b`));
+    }
+    expect(sceneSource).toMatch(/recorderReducer/);
+  });
+});
