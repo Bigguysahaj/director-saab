@@ -19,6 +19,8 @@ import { IDLE, recorderReducer, type RecorderAction, type RecorderMode, type Rec
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
 import { Timeline } from "./Timeline";
 import { CastPanel } from "./CastPanel";
+import { castColourPatches, pickFreeColour } from "@/lib/stageCast";
+import { loadCast, updateMember } from "@/lib/cast";
 import { DEFAULT_MANNEQUIN_COLOR, STAGE_PALETTE } from "@/lib/stageColors";
 import { JOINTS, resolvePose } from "@/lib/poses/model";
 import { projectStageKeypoints, type StageMannequin } from "@/lib/stageKeypoints";
@@ -482,6 +484,26 @@ export function StageScene() {
     setIsPlaying(false);
   }
 
+  // Keep every cast member's stageColor in step with the mannequin they stand
+  // on, whatever changed it (assign, reassign, reset, import, delete).
+  const castSignature = objects
+    .filter((o) => o.kind === "mannequin")
+    .map((o) => `${o.castId ?? ""}:${o.color ?? ""}`)
+    .join("|");
+  useEffect(() => {
+    let cancelled = false;
+    loadCast()
+      .then((cast) => {
+        if (cancelled) return;
+        for (const p of castColourPatches(cast, objects)) updateMember(p.id, { stageColor: p.stageColor }).catch(() => {});
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [castSignature]);
+
   const cameraObj = objects.find((o) => o.kind === "camera") ?? null;
   // Not tied to selection — capture/record and the move presets need to
   // engage the camera's view regardless of what's currently selected.
@@ -536,7 +558,7 @@ export function StageScene() {
       kind,
       position: [0, 0, 2],
       rotation: [0, 0, 0],
-      color: PALETTE[id % PALETTE.length],
+      color: pickFreeColour(objects, id),
     };
     if (kind === "box") {
       base.position = [0, newSize / 2, 2];
@@ -1022,7 +1044,6 @@ export function StageScene() {
                 onToggle={() => setCastOpen((v) => !v)}
                 canAssign={selected?.kind === "mannequin"}
                 assignedId={selected?.kind === "mannequin" ? (selected.castId ?? null) : null}
-                mannequinColor={selected?.kind === "mannequin" ? (selected.color ?? DEFAULT_MANNEQUIN_COLOR) : DEFAULT_MANNEQUIN_COLOR}
                 onAssign={(castId) => {
                   if (!selected || selected.kind !== "mannequin") return;
                   setObjects((prev) => prev.map((o) => (o.id === selected.id ? { ...o, castId: castId ?? undefined } : o)));
