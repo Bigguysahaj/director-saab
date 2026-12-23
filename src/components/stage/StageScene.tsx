@@ -14,6 +14,7 @@ import {
   type Vec3,
 } from "./types";
 import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
+import { useStageUndo } from "./useStageUndo";
 import { SCENE_SCHEMA, parseScene, removeObject } from "./scene";
 import { IDLE, recorderReducer, type RecorderAction, type RecorderMode, type RecorderState } from "./recorderState";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
@@ -175,7 +176,7 @@ async function waitForCanvasAspect(canvas: HTMLCanvasElement, aspect: number) {
 }
 
 export function StageScene() {
-  const [objects, setObjects] = useState(loadSavedObjects);
+  const { objects, edit: editObjects } = useStageUndo(loadSavedObjects);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [gizmoMode, setGizmoMode] = useState<"translate" | "rotate" | "pose">("translate");
   const [activeJoint, setActiveJoint] = useState<JointKey | null>("leftArm");
@@ -478,7 +479,7 @@ export function StageScene() {
     try {
       const loaded = parseScene(JSON.parse(await file.text()));
       nextId.current = Math.max(nextId.current, ...loaded.map((o) => o.id + 1));
-      setObjects(loaded);
+      editObjects(() => loaded);
       setSelectedId(null);
       setGizmoMode("translate");
       setPlayheadTime(0);
@@ -492,7 +493,7 @@ export function StageScene() {
     try {
       localStorage.removeItem(STAGE_LAYOUT_KEY);
     } catch {}
-    setObjects(INITIAL_OBJECTS);
+    editObjects(() => INITIAL_OBJECTS);
     setSelectedId(null);
     setGizmoMode("translate");
     setActiveJoint(null);
@@ -534,6 +535,9 @@ export function StageScene() {
   }, [cameraObj?.id]);
 
   const selected = objects.find((o) => o.id === selectedId) ?? null;
+  // Undo/redo can take the selected object away; drop the selection with it
+  // so the gizmo doesn't stay attached to a node that has left the scene.
+  if (selectedId !== null && !selected) setSelectedId(null);
   const canDuplicate = selected?.kind === "box" || selected?.kind === "ball" || selected?.kind === "purse";
   const canKeyframeSelection =
     selected?.kind === "box" ||
@@ -600,7 +604,7 @@ export function StageScene() {
     }
     // mannequin stands at y=0 — its own geometry is already floor-relative,
     // and its rest pose defaults inside the Mannequin component
-    setObjects((prev) => [...prev, base]);
+    editObjects((prev) => [...prev, base]);
     setInventoryOpen(false);
     setSelectedId(id);
     setGizmoMode("translate");
@@ -609,12 +613,12 @@ export function StageScene() {
   function deleteSelected() {
     if (selectedId === null) return;
     const id = selectedId;
-    setObjects((prev) => removeObject(prev, id));
+    editObjects((prev) => removeObject(prev, id));
     if (objects.find((o) => o.id === id)?.kind !== "camera") setSelectedId(null);
   }
 
   function updateWind(patch: Partial<SceneObject>) {
-    setObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, ...patch } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, ...patch } : o)));
   }
 
   // Ctrl+drag leaves a copy at the start position — the gizmo keeps
@@ -623,7 +627,7 @@ export function StageScene() {
   function handleGizmoMouseDown() {
     if (!ctrlHeld.current || !selected || !canDuplicate) return;
     const clone: SceneObject = { ...selected, id: nextId.current++ };
-    setObjects((prev) => [...prev, clone]);
+    editObjects((prev) => [...prev, clone]);
   }
 
   // Fires continuously while dragging. Reads the gizmo-mutated transform
@@ -640,7 +644,7 @@ export function StageScene() {
     if (selectedId === null || !selectedNode || selected?.keyframes?.length) return;
     const { x, y, z } = selectedNode.position;
     const rotation: Vec3 = [selectedNode.rotation.x, selectedNode.rotation.y, selectedNode.rotation.z];
-    setObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, position: [x, y, z], rotation } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, position: [x, y, z], rotation } : o)));
   }
 
   /** The pose a mannequin shows at the playhead: its pose track if it has
@@ -656,7 +660,7 @@ export function StageScene() {
    * Figures without pose keys keep the plain static write. */
   function writeSelectedPose(edit: (current: MannequinPose) => MannequinPose) {
     if (selectedId === null) return;
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selectedId) return o;
         const pose = edit(poseAtPlayhead(o));
@@ -688,7 +692,7 @@ export function StageScene() {
     if (!camNode || !cam) return;
     const position: Vec3 = [camNode.position.x, camNode.position.y, camNode.position.z];
     const rotation: Vec3 = [camNode.rotation.x, camNode.rotation.y, camNode.rotation.z];
-    setObjects((prev) => prev.map((o) => (o.id === cameraId ? { ...o, position, rotation, fov: cam.fov } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === cameraId ? { ...o, position, rotation, fov: cam.fov } : o)));
   }
 
   // Grabbed on keydown/mousedown. Ignores a repeat trigger for the move
@@ -786,7 +790,7 @@ export function StageScene() {
     if (!selected || !node || !canKeyframeSelection) return;
     const { x, y, z } = node.position;
     const rotation: Vec3 = [node.rotation.x, node.rotation.y, node.rotation.z];
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selected.id) return o;
         // A mannequin's key also captures the pose it shows right now, so
@@ -801,7 +805,7 @@ export function StageScene() {
     if (!selected) return;
     const { keyframes, removed } = deleteKeyframeNear(selected.keyframes, playheadTime);
     if (!removed) return;
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selected.id) return o;
         // Likewise for the pose track: when its last key goes, keep that
@@ -1069,7 +1073,7 @@ export function StageScene() {
                 assignedId={selected?.kind === "mannequin" ? (selected.castId ?? null) : null}
                 onAssign={(castId) => {
                   if (!selected || selected.kind !== "mannequin") return;
-                  setObjects((prev) => prev.map((o) => (o.id === selected.id ? { ...o, castId: castId ?? undefined } : o)));
+                  editObjects((prev) => prev.map((o) => (o.id === selected.id ? { ...o, castId: castId ?? undefined } : o)));
                 }}
               />
             </div>
