@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { contentType } from "@/lib/dataUrl";
+import { withProject } from "@/lib/projectStore";
 import { readScreenTestFile } from "@/lib/screenTestStore";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ filename: string }> }
 ) {
   const { filename } = await params;
@@ -13,15 +14,17 @@ export async function GET(
     return NextResponse.json({ error: "Invalid filename" }, { status: 400 });
   }
 
-  try {
-    const buffer = await readScreenTestFile(filename);
-    return new NextResponse(new Uint8Array(buffer), {
-      headers: {
-        "Content-Type": contentType(filename),
-        "Cache-Control": "private, max-age=3600",
-      },
-    });
-  } catch {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
-  }
+  return withProject(req, async (projectId) => {
+    try {
+      const buffer = await readScreenTestFile(projectId, filename);
+      return new NextResponse(new Uint8Array(buffer), {
+        headers: {
+          "Content-Type": contentType(filename),
+          "Cache-Control": "private, max-age=3600",
+        },
+      });
+    } catch {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+  });
 }
