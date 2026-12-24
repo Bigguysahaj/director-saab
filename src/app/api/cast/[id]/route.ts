@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { CastMemberNotFoundError, deleteMember, transferMember, updateMember, toClientMember } from "@/lib/castStore";
+import { CandidateNotFoundError, CastMemberNotFoundError, deleteMember, InvalidCastInputError, transferMember, updateMember, toClientMember } from "@/lib/castStore";
 import { ProjectNotFoundError, withProject } from "@/lib/projectStore";
 
 export async function PATCH(
@@ -34,10 +34,11 @@ export async function PATCH(
       });
       return NextResponse.json(toClientMember(projectId, member));
     } catch (err) {
-      return NextResponse.json(
-        { error: err instanceof Error ? err.message : "Update failed" },
-        { status: 404 },
-      );
+      const missing = err instanceof CastMemberNotFoundError || err instanceof CandidateNotFoundError;
+      if (missing || err instanceof InvalidCastInputError) {
+        return NextResponse.json({ error: err.message }, { status: missing ? 404 : 400 });
+      }
+      return NextResponse.json({ error: "Update failed" }, { status: 500 });
     }
   });
 }
