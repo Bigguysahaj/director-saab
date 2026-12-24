@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import * as routes from './route';
 import * as members from '../cast/[id]/route';
 import { createProject, listProjects } from '@/lib/projectStore';
 import { createMember, readRoster } from '@/lib/castStore';
+import { listScreenTests, readScreenTestFile, saveScreenTest } from '@/lib/screenTestStore';
 let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'eng007-api-')); vi.stubEnv('DIRECTOR_DATA_DIR', root); });
 afterEach(async () => { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
@@ -47,4 +48,21 @@ it('rejects invalid transfer requests', async () => {
   const url = `http://x/api/cast/${member.id}?project=default`;
   for (const body of [null, {}, { targetProjectId: 'default', mode: 'copy' }, { targetProjectId: 'default', mode: 'bad' }]) expect((await members.POST(request(body, url), ctx)).status).toBe(400);
   expect((await members.POST(request({ targetProjectId: 'missing', mode: 'move' }, url), ctx)).status).toBe(404);
+});
+it('deleting a project removes its screen tests', async () => {
+  await listProjects();
+  const film = await createProject('Film');
+  const image = 'data:image/png;base64,eA==';
+  const meta = { prompt: 'p', model: 'm', inputs: { kind: 'edit' as const, cast: [], image: true } };
+  const gone = [(await saveScreenTest(film.id, image, 0.01, meta)).file, (await saveScreenTest('default', image, 0.01, meta)).file];
+  const other = await createProject('Other');
+  const kept = await saveScreenTest(other.id, image, 0.01, meta);
+  for (const id of [film.id, 'default']) {
+    expect((await routes.DELETE(request({ id }))).status).toBe(200);
+    expect(await listScreenTests(id)).toEqual([]);
+  }
+  const files = (await readdir(root, { recursive: true })).map((f) => path.basename(f));
+  for (const file of gone) expect(files).not.toContain(file);
+  expect(await listScreenTests(other.id)).toEqual([kept]);
+  expect((await readScreenTestFile(other.id, kept.file)).toString()).toBe('x');
 });

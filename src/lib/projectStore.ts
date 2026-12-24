@@ -36,6 +36,14 @@ export function projectDir(id: string): string {
   return path.join(projectsRoot(), id);
 }
 
+/**
+ * The project's Screen Test folder. Default keeps the one from before screen
+ * tests were per project (.data/screen-test/), so its history carries over.
+ */
+export function screenTestDir(id: string): string {
+  return path.join(id === DEFAULT_PROJECT_ID ? dataRoot() : projectDir(id), "screen-test");
+}
+
 function slugify(name: string): string {
   return name
     .toLowerCase()
@@ -179,6 +187,7 @@ export async function deleteProject(id: string): Promise<ProjectsFile> {
     if (take?.project === id) await rm(dir, { recursive: true, force: true });
   }
   await rm(projectDir(id), { recursive: true, force: true });
+  await rm(screenTestDir(id), { recursive: true, force: true });
   let projects = file.projects.filter((p) => p.id !== id);
   if (!projects.length) {
     projects = [{ id: DEFAULT_PROJECT_ID, name: "Default", createdAt: Date.now() }];
