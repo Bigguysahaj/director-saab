@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { resolvePose } from "../../lib/poses/model";
-import { KEYFRAME_EPSILON, type Keyframe, type MannequinPose, type Vec3 } from "./types";
+import { KEYFRAME_EPSILON, type Keyframe, type MannequinPose, type SceneObject, type Vec3 } from "./types";
 
 function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
   return [
@@ -97,4 +97,12 @@ export function deleteKeyframeNear(keyframes: Keyframe[] | undefined, time: numb
   }
   if (!nearest || nearestDist >= KEYFRAME_EPSILON) return { keyframes, removed: null };
   return { keyframes: keyframes.filter((k) => k !== nearest), removed: nearest };
+}
+
+/** Applies a finished camera move (hold, whip or fly). A keyframed camera
+ * renders from its keyframes, so the move is saved as a key at the playhead;
+ * otherwise it goes into the base transform. FOV is never keyframed. */
+export function applyCameraMove(cam: SceneObject, position: Vec3, rotation: Vec3, fov: number, time: number): SceneObject {
+  if (cam.keyframes?.length) return { ...cam, fov, keyframes: upsertKeyframe(cam.keyframes, time, position, rotation) };
+  return { ...cam, position, rotation, fov };
 }
