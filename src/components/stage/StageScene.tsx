@@ -48,7 +48,7 @@ import {
 import { SceneContents } from "./SceneContents";
 import { BACKDROP_COLOR, type Backdrop } from "./backdrop";
 import { DEFAULT_SIZE, DEFAULT_FOV, PURSE_SIZE } from "./sceneDefaults";
-import { STAGE_LAYOUT_KEY, saveStageSnapshot } from "@/lib/stageSnapshots";
+import { saveStageSnapshot, stageLayoutKey } from "@/lib/stageSnapshots";
 
 const PALETTE = STAGE_PALETTE.map((c) => c.hex);
 // Handbag scale next to the ~1.75-unit mannequin.
@@ -127,15 +127,15 @@ function TransformReadout({ mode, position, rotation, label }: { mode: "translat
   );
 }
 
-/** Reads a saved layout on mount. Safe as a `useState` lazy initializer
+/** Reads the project's saved layout on mount. Safe as a `useState` lazy initializer
  * (rather than an effect) because none of the objects it returns changes
  * any server-rendered DOM — the 3D content is drawn imperatively onto a
  * <canvas>, not diffed HTML, so there's no hydration mismatch to avoid by
  * deferring this to an effect. */
-function loadSavedObjects(): SceneObject[] {
+function loadSavedObjects(projectId: string): SceneObject[] {
   if (typeof window === "undefined") return INITIAL_OBJECTS;
   try {
-    const saved = localStorage.getItem(STAGE_LAYOUT_KEY);
+    const saved = localStorage.getItem(stageLayoutKey(projectId));
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -175,8 +175,9 @@ async function waitForCanvasAspect(canvas: HTMLCanvasElement, aspect: number) {
   await waitFrames(2);
 }
 
-export function StageScene() {
-  const { objects, edit: editObjects } = useStageUndo(loadSavedObjects);
+/** Works on one project throughout, even if the active one is switched in another tab. */
+export function StageScene({ projectId }: { projectId: string }) {
+  const { objects, edit: editObjects } = useStageUndo(() => loadSavedObjects(projectId));
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [gizmoMode, setGizmoMode] = useState<"translate" | "rotate" | "pose">("translate");
   const [activeJoint, setActiveJoint] = useState<JointKey | null>("leftArm");
@@ -442,11 +443,11 @@ export function StageScene() {
   // Auto-save on every change (drag, rotate, pose, keyframe, add, duplicate).
   useEffect(() => {
     try {
-      localStorage.setItem(STAGE_LAYOUT_KEY, JSON.stringify(objects));
+      localStorage.setItem(stageLayoutKey(projectId), JSON.stringify(objects));
     } catch {
       // storage full or unavailable (private browsing) — layout just won't persist
     }
-  }, [objects]);
+  }, [objects, projectId]);
 
   // Recording only makes sense while looking through the camera — stop it
   // (and trigger the download) if the user exits that view mid-recording.
@@ -494,7 +495,7 @@ export function StageScene() {
 
   function resetLayout() {
     try {
-      localStorage.removeItem(STAGE_LAYOUT_KEY);
+      localStorage.removeItem(stageLayoutKey(projectId));
     } catch {}
     editObjects(() => INITIAL_OBJECTS);
     setSelectedId(null);
@@ -512,10 +513,10 @@ export function StageScene() {
     .join("|");
   useEffect(() => {
     let cancelled = false;
-    loadCast()
+    loadCast(projectId)
       .then((cast) => {
         if (cancelled) return;
-        for (const p of castColourPatches(cast, objects)) updateMember(p.id, { stageColor: p.stageColor }).catch(() => {});
+        for (const p of castColourPatches(cast, objects)) updateMember(p.id, { stageColor: p.stageColor }, projectId).catch(() => {});
       })
       .catch(() => {});
     return () => {
@@ -1070,6 +1071,7 @@ export function StageScene() {
                 </button>
               </div>
               <CastPanel
+                projectId={projectId}
                 open={castOpen}
                 onToggle={() => setCastOpen((v) => !v)}
                 canAssign={selected?.kind === "mannequin"}
