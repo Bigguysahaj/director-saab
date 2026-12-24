@@ -14,7 +14,7 @@ import {
   type Vec3,
 } from "./types";
 import { applyCameraMove, deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
-import { SCENE_SCHEMA, parseScene } from "./scene";
+import { SCENE_SCHEMA, parseScene, removeObject } from "./scene";
 import { IDLE, recorderReducer, type RecorderAction, type RecorderMode, type RecorderState } from "./recorderState";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
 import { Timeline } from "./Timeline";
@@ -405,6 +405,22 @@ export function StageScene() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Delete/Backspace removes the selection (never the camera; see removeObject).
+  useEffect(() => {
+    if (selectedId === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      e.preventDefault();
+      deleteSelected();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+
   // Toolbar menus are native <details>: close them on an outside click or
   // Escape, which also keeps only one open (opening another is an outside click).
   useEffect(() => {
@@ -591,6 +607,13 @@ export function StageScene() {
     setInventoryOpen(false);
     setSelectedId(id);
     setGizmoMode("translate");
+  }
+
+  function deleteSelected() {
+    if (selectedId === null) return;
+    const id = selectedId;
+    setObjects((prev) => removeObject(prev, id));
+    if (objects.find((o) => o.id === id)?.kind !== "camera") setSelectedId(null);
   }
 
   function updateWind(patch: Partial<SceneObject>) {
@@ -1253,6 +1276,15 @@ export function StageScene() {
 
           {selected && selectedDisplay && (
             <div className="ml-auto flex flex-col items-end gap-1 text-right">
+              {selected.kind !== "camera" && (
+                <button
+                  onClick={deleteSelected}
+                  title="Delete object (Delete / Backspace)"
+                  className="rounded-full border border-border bg-bg-panel px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-fg-dim transition-colors hover:border-accent hover:text-fg"
+                >
+                  Delete object
+                </button>
+              )}
               {canDuplicate && (
                 <p className="text-[10px] uppercase tracking-[0.15em] text-fg-faint">hold ctrl and drag to duplicate</p>
               )}
