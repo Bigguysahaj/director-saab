@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import purseHook from "../../../docs/scenes/purse-hook.json";
-import { parseScene } from "./scene";
+import { parseScene, removeObject } from "./scene";
+import type { SceneObject } from "./types";
 
 const camera = { id: 1, kind: "camera", position: [0, 1, 2], rotation: [0, 0, 0] };
 const wind = { id: 2, kind: "wind", position: [1, 0, 0], rotation: [0, 1.2, 0], strength: 0.6, gust: true, at: 2 };
@@ -27,5 +28,23 @@ describe("parseScene", () => {
 
   it("loads the purse-hook shot", () => {
     expect(parseScene(purseHook).some((o) => o.kind === "camera" && o.keyframes?.length)).toBe(true);
+  });
+});
+
+describe("removeObject", () => {
+  const objects = [
+    { id: 1, kind: "box", position: [0, 0, 0], rotation: [0, 0, 0] },
+    { id: 2, kind: "ball", position: [1, 0, 0], rotation: [0, 0, 0] },
+    { id: 8, kind: "camera", position: [0, 1, 2], rotation: [0, 0, 0] },
+  ] as SceneObject[];
+
+  it("drops only the given id without mutating the input", () => {
+    expect(removeObject(objects, 2).map((o) => o.id)).toEqual([1, 8]);
+    expect(objects.map((o) => o.id)).toEqual([1, 2, 8]);
+  });
+
+  it("refuses the camera and ignores unknown ids", () => {
+    expect(removeObject(objects, 8)).toBe(objects);
+    expect(removeObject(objects, 99)).toBe(objects);
   });
 });

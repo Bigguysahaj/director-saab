@@ -13,11 +13,15 @@ import {
   type SceneObject,
   type Vec3,
 } from "./types";
-import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
-import { SCENE_SCHEMA, parseScene } from "./scene";
+import { applyCameraMove, deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
+import { useStageUndo } from "./useStageUndo";
+import { SCENE_SCHEMA, parseScene, removeObject } from "./scene";
+import { IDLE, recorderReducer, type RecorderAction, type RecorderMode, type RecorderState } from "./recorderState";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
 import { Timeline } from "./Timeline";
 import { CastPanel } from "./CastPanel";
+import { castColourPatches, pickFreeColour } from "@/lib/stageCast";
+import { loadCast, updateMember } from "@/lib/cast";
 import { DEFAULT_MANNEQUIN_COLOR, STAGE_PALETTE } from "@/lib/stageColors";
 import { JOINTS, resolvePose } from "@/lib/poses/model";
 import { projectStageKeypoints, type StageMannequin } from "@/lib/stageKeypoints";
@@ -172,7 +176,7 @@ async function waitForCanvasAspect(canvas: HTMLCanvasElement, aspect: number) {
 }
 
 export function StageScene() {
-  const [objects, setObjects] = useState(loadSavedObjects);
+  const { objects, edit: editObjects } = useStageUndo(loadSavedObjects);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [gizmoMode, setGizmoMode] = useState<"translate" | "rotate" | "pose">("translate");
   const [activeJoint, setActiveJoint] = useState<JointKey | null>("leftArm");
@@ -181,7 +185,16 @@ export function StageScene() {
   const [newBreadth, setNewBreadth] = useState(0.8);
   const [lookingThrough, setLookingThrough] = useState(false);
   const [dragLookEnabled, setDragLookEnabled] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
+  // One lifecycle for the recorder; the ref mirrors it so async handlers
+  // read the current phase rather than a stale render.
+  const [recorder, setRecorder] = useState<RecorderState>(IDLE);
+  const recorderRef = useRef<RecorderState>(IDLE);
+  const dispatchRecorder = (action: RecorderAction) => {
+    recorderRef.current = recorderReducer(recorderRef.current, action);
+    setRecorder(recorderRef.current);
+  };
+  // Bumped to cancel an arming that is still waiting on frames.
+  const armToken = useRef(0);
   // Letterboxes camera view to a centred 9:16 frame and sizes the canvas to
   // it, so photos and recordings come out as real 9:16 pixels.
   const [frameLock, setFrameLock] = useState(false);
@@ -204,6 +217,9 @@ export function StageScene() {
   // Mirrors whipRef for UI highlighting only, same reasoning as activeHoldKind.
   const [activeWhipKind, setActiveWhipKind] = useState<WhipKind | null>(null);
   const [playheadTime, setPlayheadTime] = useState(0);
+  // Latest playhead for window-level handlers that may hold a stale closure.
+  const playheadRef = useRef(0);
+  playheadRef.current = playheadTime;
   const [isPlaying, setIsPlaying] = useState(false);
 
   const canvasEl = useRef<HTMLCanvasElement | null>(null);
@@ -220,9 +236,6 @@ export function StageScene() {
   const mediaRecorder = useRef<MediaRecorder | null>(null);
   const recordedChunks = useRef<Blob[]>([]);
   const cameraFovRef = useRef<THREE.PerspectiveCamera | null>(null);
-  // Whether capture/recording auto-entered camera view (vs. the user already
-  // being there) — only auto-entered sessions auto-exit when done.
-  const autoEnteredCameraView = useRef(false);
   const holdRef = useRef<HoldState | null>(null);
   const whipRef = useRef<WhipState | null>(null);
 
@@ -271,69 +284,67 @@ export function StageScene() {
     }, "image/png");
   }
 
-  // Set while a "Record take" is running: the recorder stops itself when
-  // timeline playback reaches the end (see the effect below).
-  const recordingTake = useRef(false);
+  // A take stops itself when timeline playback reaches the end.
+  useEffect(() => {
+    if (recorder.phase === "recording" && recorder.mode === "take" && !isPlaying) {
+      mediaRecorder.current?.stop();
+    }
+  }, [recorder, isPlaying]);
 
-  async function recordTake() {
-    if (isRecording || !cameraObj) return;
-    setIsPlaying(false);
-    setPlayheadTime(0);
-    await toggleRecording();
-    // toggleRecording can bail before starting (no canvas yet) — only arm
-    // the take if a recorder is actually running.
-    if (mediaRecorder.current?.state !== "recording") return;
-    recordingTake.current = true;
-    setIsPlaying(true);
+  function stopRecording() {
+    mediaRecorder.current?.stop();
   }
 
-  useEffect(() => {
-    if (isRecording && recordingTake.current && !isPlaying) {
-      recordingTake.current = false;
-      mediaRecorder.current?.stop();
-    }
-  }, [isRecording, isPlaying]);
-
-  async function toggleRecording() {
-    if (isRecording) {
-      mediaRecorder.current?.stop();
-      return;
-    }
+  async function startRecording(mode: RecorderMode) {
+    if (recorderRef.current.phase !== "idle") return;
     // Same early-click guard as capturePhoto.
     if (!cameraObj || !canvasEl.current) return;
     const wasLookingThrough = lookingThrough;
+    dispatchRecorder({ type: "arm", mode, autoEntered: !wasLookingThrough });
+    const token = ++armToken.current;
+    const cancelled = () => armToken.current !== token;
+    if (mode === "take") {
+      setIsPlaying(false);
+      setPlayheadTime(0);
+    }
     if (!wasLookingThrough) {
       setLookingThrough(true);
       await waitFrames(3);
+      if (cancelled()) return;
     }
-    autoEnteredCameraView.current = !wasLookingThrough;
     const canvas = canvasEl.current;
-    if (!canvas) return;
-    if (frameLock) await waitForCanvasAspect(canvas, FRAME_ASPECT);
+    if (!canvas) {
+      dispatchRecorder({ type: "finish" });
+      return;
+    }
+    if (frameLock) {
+      await waitForCanvasAspect(canvas, FRAME_ASPECT);
+      if (cancelled()) return;
+    }
     // Seedance takes MP4/MOV only; WebM is the fallback for browsers whose
     // MediaRecorder can't write MP4 (we don't bundle a transcoder).
     const { mimeType, ext, seedanceReady } = pickRecorderMimeType((t) => MediaRecorder.isTypeSupported(t));
     const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType });
     // The layout being filmed, logged with the take when it's sent (ENG-001).
     const recordedLayout = objects;
+    const autoEntered = !wasLookingThrough;
     recordedChunks.current = [];
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) recordedChunks.current.push(e.data);
     };
     recorder.onstop = () => {
-      // Every stop path (button, take end, pause) lands here, so a take cut
-      // short can't leave the flag set and kill the next manual recording.
-      recordingTake.current = false;
+      // Every stop path (button, take end, leaving view) lands here.
       const ts = Date.now();
       saveStageSnapshot(localStorage, ts, recordedLayout);
       downloadBlob(new Blob(recordedChunks.current, { type: mimeType }), `stage-clip-${ts}.${ext}`);
       setRecorderNotice(seedanceReady ? null : "Saved as WebM: convert to MP4 before sending to Seedance.");
-      setIsRecording(false);
-      if (autoEnteredCameraView.current) setLookingThrough(false);
+      dispatchRecorder({ type: "finish" });
+      if (autoEntered) setLookingThrough(false);
     };
     recorder.start();
     mediaRecorder.current = recorder;
-    setIsRecording(true);
+    dispatchRecorder({ type: "start" });
+    if (mode === "take") setIsPlaying(true);
   }
 
   const nodes = useRef(new Map<number, THREE.Object3D>());
@@ -395,6 +406,22 @@ export function StageScene() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Delete/Backspace removes the selection (never the camera; see removeObject).
+  useEffect(() => {
+    if (selectedId === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      e.preventDefault();
+      deleteSelected();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+
   // Toolbar menus are native <details>: close them on an outside click or
   // Escape, which also keeps only one open (opening another is an outside click).
   useEffect(() => {
@@ -423,8 +450,13 @@ export function StageScene() {
 
   // Recording only makes sense while looking through the camera — stop it
   // (and trigger the download) if the user exits that view mid-recording.
+  // Leaving the view while still arming aborts the arming instead.
   useEffect(() => {
-    if (!lookingThrough && mediaRecorder.current?.state === "recording") {
+    if (lookingThrough) return;
+    if (recorderRef.current.phase === "arming") {
+      armToken.current++;
+      dispatchRecorder({ type: "finish" });
+    } else if (mediaRecorder.current?.state === "recording") {
       mediaRecorder.current.stop();
     }
   }, [lookingThrough]);
@@ -450,7 +482,7 @@ export function StageScene() {
     try {
       const loaded = parseScene(JSON.parse(await file.text()));
       nextId.current = Math.max(nextId.current, ...loaded.map((o) => o.id + 1));
-      setObjects(loaded);
+      editObjects(() => loaded);
       setSelectedId(null);
       setGizmoMode("translate");
       setPlayheadTime(0);
@@ -464,13 +496,33 @@ export function StageScene() {
     try {
       localStorage.removeItem(STAGE_LAYOUT_KEY);
     } catch {}
-    setObjects(INITIAL_OBJECTS);
+    editObjects(() => INITIAL_OBJECTS);
     setSelectedId(null);
     setGizmoMode("translate");
     setActiveJoint(null);
     setPlayheadTime(0);
     setIsPlaying(false);
   }
+
+  // Keep every cast member's stageColor in step with the mannequin they stand
+  // on, whatever changed it (assign, reassign, reset, import, delete).
+  const castSignature = objects
+    .filter((o) => o.kind === "mannequin")
+    .map((o) => `${o.castId ?? ""}:${o.color ?? ""}`)
+    .join("|");
+  useEffect(() => {
+    let cancelled = false;
+    loadCast()
+      .then((cast) => {
+        if (cancelled) return;
+        for (const p of castColourPatches(cast, objects)) updateMember(p.id, { stageColor: p.stageColor }).catch(() => {});
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [castSignature]);
 
   const cameraObj = objects.find((o) => o.kind === "camera") ?? null;
   // Not tied to selection — capture/record and the move presets need to
@@ -486,6 +538,9 @@ export function StageScene() {
   }, [cameraObj?.id]);
 
   const selected = objects.find((o) => o.id === selectedId) ?? null;
+  // Undo/redo can take the selected object away; drop the selection with it
+  // so the gizmo doesn't stay attached to a node that has left the scene.
+  if (selectedId !== null && !selected) setSelectedId(null);
   const canDuplicate = selected?.kind === "box" || selected?.kind === "ball" || selected?.kind === "purse";
   const canKeyframeSelection =
     selected?.kind === "box" ||
@@ -526,7 +581,7 @@ export function StageScene() {
       kind,
       position: [0, 0, 2],
       rotation: [0, 0, 0],
-      color: PALETTE[id % PALETTE.length],
+      color: pickFreeColour(objects, id),
     };
     if (kind === "box") {
       base.position = [0, newSize / 2, 2];
@@ -552,14 +607,21 @@ export function StageScene() {
     }
     // mannequin stands at y=0 — its own geometry is already floor-relative,
     // and its rest pose defaults inside the Mannequin component
-    setObjects((prev) => [...prev, base]);
+    editObjects((prev) => [...prev, base]);
     setInventoryOpen(false);
     setSelectedId(id);
     setGizmoMode("translate");
   }
 
+  function deleteSelected() {
+    if (selectedId === null) return;
+    const id = selectedId;
+    editObjects((prev) => removeObject(prev, id));
+    if (objects.find((o) => o.id === id)?.kind !== "camera") setSelectedId(null);
+  }
+
   function updateWind(patch: Partial<SceneObject>) {
-    setObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, ...patch } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, ...patch } : o)));
   }
 
   // Ctrl+drag leaves a copy at the start position — the gizmo keeps
@@ -568,7 +630,7 @@ export function StageScene() {
   function handleGizmoMouseDown() {
     if (!ctrlHeld.current || !selected || !canDuplicate) return;
     const clone: SceneObject = { ...selected, id: nextId.current++ };
-    setObjects((prev) => [...prev, clone]);
+    editObjects((prev) => [...prev, clone]);
   }
 
   // Fires continuously while dragging. Reads the gizmo-mutated transform
@@ -585,7 +647,7 @@ export function StageScene() {
     if (selectedId === null || !selectedNode || selected?.keyframes?.length) return;
     const { x, y, z } = selectedNode.position;
     const rotation: Vec3 = [selectedNode.rotation.x, selectedNode.rotation.y, selectedNode.rotation.z];
-    setObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, position: [x, y, z], rotation } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, position: [x, y, z], rotation } : o)));
   }
 
   /** The pose a mannequin shows at the playhead: its pose track if it has
@@ -601,7 +663,7 @@ export function StageScene() {
    * Figures without pose keys keep the plain static write. */
   function writeSelectedPose(edit: (current: MannequinPose) => MannequinPose) {
     if (selectedId === null) return;
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selectedId) return o;
         const pose = edit(poseAtPlayhead(o));
@@ -633,7 +695,7 @@ export function StageScene() {
     if (!camNode || !cam) return;
     const position: Vec3 = [camNode.position.x, camNode.position.y, camNode.position.z];
     const rotation: Vec3 = [camNode.rotation.x, camNode.rotation.y, camNode.rotation.z];
-    setObjects((prev) => prev.map((o) => (o.id === cameraId ? { ...o, position, rotation, fov: cam.fov } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === cameraId ? applyCameraMove(o, position, rotation, cam.fov, playheadRef.current) : o)));
   }
 
   // Grabbed on keydown/mousedown. Ignores a repeat trigger for the move
@@ -731,7 +793,7 @@ export function StageScene() {
     if (!selected || !node || !canKeyframeSelection) return;
     const { x, y, z } = node.position;
     const rotation: Vec3 = [node.rotation.x, node.rotation.y, node.rotation.z];
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selected.id) return o;
         // A mannequin's key also captures the pose it shows right now, so
@@ -746,7 +808,7 @@ export function StageScene() {
     if (!selected) return;
     const { keyframes, removed } = deleteKeyframeNear(selected.keyframes, playheadTime);
     if (!removed) return;
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selected.id) return o;
         // Likewise for the pose track: when its last key goes, keep that
@@ -1012,10 +1074,9 @@ export function StageScene() {
                 onToggle={() => setCastOpen((v) => !v)}
                 canAssign={selected?.kind === "mannequin"}
                 assignedId={selected?.kind === "mannequin" ? (selected.castId ?? null) : null}
-                mannequinColor={selected?.kind === "mannequin" ? (selected.color ?? DEFAULT_MANNEQUIN_COLOR) : DEFAULT_MANNEQUIN_COLOR}
                 onAssign={(castId) => {
                   if (!selected || selected.kind !== "mannequin") return;
-                  setObjects((prev) => prev.map((o) => (o.id === selected.id ? { ...o, castId: castId ?? undefined } : o)));
+                  editObjects((prev) => prev.map((o) => (o.id === selected.id ? { ...o, castId: castId ?? undefined } : o)));
                 }}
               />
             </div>
@@ -1062,9 +1123,9 @@ export function StageScene() {
                       </button>
                     </div>
                   </details>
-                  {isRecording ? (
+                  {recorder.phase === "recording" ? (
                     // Stop stays one click away, never tucked in a menu.
-                    <button onClick={toggleRecording} className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors bg-accent text-bg font-medium">
+                    <button onClick={stopRecording} className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors bg-accent text-bg font-medium">
                       ● Stop recording
                     </button>
                   ) : (
@@ -1072,15 +1133,17 @@ export function StageScene() {
                       <summary className="cursor-pointer list-none rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg [&::-webkit-details-marker]:hidden">Record ▾</summary>
                       <div className="absolute bottom-full left-0 mb-2 flex flex-col items-start gap-1 rounded-2xl border border-border bg-bg-panel p-2" onClick={closeMenuOnPick}>
                         <button
-                          onClick={toggleRecording}
-                          className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg"
+                          onClick={() => startRecording("clip")}
+                          disabled={recorder.phase === "arming"}
+                          className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg disabled:opacity-40"
                         >
                           Clip
                         </button>
                         <button
-                          onClick={recordTake}
+                          onClick={() => startRecording("take")}
+                          disabled={recorder.phase === "arming"}
                           title="Plays the timeline from 0 while recording and stops at the end"
-                          className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg"
+                          className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg disabled:opacity-40"
                         >
                           Take
                         </button>
@@ -1217,6 +1280,15 @@ export function StageScene() {
 
           {selected && selectedDisplay && (
             <div className="ml-auto flex flex-col items-end gap-1 text-right">
+              {selected.kind !== "camera" && (
+                <button
+                  onClick={deleteSelected}
+                  title="Delete object (Delete / Backspace)"
+                  className="rounded-full border border-border bg-bg-panel px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-fg-dim transition-colors hover:border-accent hover:text-fg"
+                >
+                  Delete object
+                </button>
+              )}
               {canDuplicate && (
                 <p className="text-[10px] uppercase tracking-[0.15em] text-fg-faint">hold ctrl and drag to duplicate</p>
               )}
