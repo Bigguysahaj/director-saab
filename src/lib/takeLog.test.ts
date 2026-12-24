@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,16 @@ vi.mock("server-only", () => ({}));
 
 const store = vi.hoisted(() => ({ delete: vi.fn(), deleteAll: vi.fn() }));
 vi.mock("./mediaStore", () => ({ mediaStore: () => store }));
+// Every path the store reads, so a test can check what it didn't read.
+const reads = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  const readFile = (...args: Parameters<typeof fs.readFile>) => {
+    reads.push(String(args[0]));
+    return fs.readFile(...args);
+  };
+  return { ...fs, readFile };
+});
 
 import { logSubmittedTake, readTake, recordTakeResult, setKept } from "./takeLog";
 import type { GenerateRequest } from "./types";
@@ -184,6 +194,32 @@ describe("takeLog", () => {
       expect((await readTake("g1")).takeNumber).toBe(1);
       expect((await readTake("g2")).takeNumber).toBe(2);
       expect((await readTake("d1")).takeNumber).toBe(1);
+    });
+
+    it("numbering a take doesn't read other takes", async () => {
+      for (const n of [1, 2, 3]) {
+        await logSubmittedTake({ id: `a${n}`, request, project: "a" });
+        await logSubmittedTake({ id: `b${n}`, request, project: "b" });
+      }
+      reads.length = 0;
+      await logSubmittedTake({ id: "a4", request, project: "a" });
+      expect(reads.filter((p) => p.endsWith("take.json"))).toEqual([]);
+      expect((await readTake("a4")).takeNumber).toBe(4);
+    });
+
+    it("two submits at once get different numbers", async () => {
+      await Promise.all(["x", "y"].map((id) => logSubmittedTake({ id, request, project: "a" })));
+      const numbers = [(await readTake("x")).takeNumber, (await readTake("y")).takeNumber];
+      expect(numbers.sort()).toEqual([1, 2]);
+    });
+
+    it("numbering continues from takes logged before the counter existed", async () => {
+      for (const n of [1, 2]) {
+        await mkdir(takeDir(`old${n}`), { recursive: true });
+        await writeFile(path.join(takeDir(`old${n}`), "take.json"), JSON.stringify({ id: `old${n}`, project: "a", takeNumber: n }));
+      }
+      await logSubmittedTake({ id: "new", request, project: "a" });
+      expect((await readTake("new")).takeNumber).toBe(3);
     });
 
     it("names the video <project>_take-<NN>_<YYYYMMDD-HHMM>.mp4", async () => {
