@@ -12,6 +12,7 @@ import { ControlRail } from "./ControlRail";
 import { Viewer } from "./Viewer";
 import { Dailies } from "./Dailies";
 import { SendTake, type SubmittedTake } from "./SendTake";
+import { stageLayoutKey } from "@/lib/stageSnapshots";
 import { ProjectPicker } from "./ProjectPicker";
 
 function pickDefault<T>(options: T[]): T | undefined {
@@ -86,6 +87,7 @@ export function Studio() {
     if (!projectId) return;
     const next = await deleteProject(projectId);
     saveTakes(projectId, []);
+    localStorage.removeItem(stageLayoutKey(projectId));
     setSubmitted(null);
     setProjects(next.projects);
     showProject(next.activeId);
@@ -246,7 +248,7 @@ export function Studio() {
           {rolling ? "Rolling…" : "Action"}
         </button>
 
-        <SendTake key={projectId} models={models.filter((m) => m.supports_video_reference)} disabled={rolling} onSubmit={sendTake} />
+        <SendTake key={projectId} projectId={projectId ?? undefined} models={models.filter((m) => m.supports_video_reference)} disabled={rolling} onSubmit={sendTake} />
       </main>
 
       <Dailies

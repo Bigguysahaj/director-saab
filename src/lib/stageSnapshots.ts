@@ -10,6 +10,12 @@ import { SCENE_SCHEMA } from "@/components/stage/scene";
 // Bump the suffix if SceneObject's shape ever changes, so old saved layouts
 // are ignored instead of crashing on load.
 export const STAGE_LAYOUT_KEY = "director-stage-layout-v3";
+
+/** Where a project's layout is saved. Default keeps the key from before layouts were per project. */
+export function stageLayoutKey(projectId: string): string {
+  return projectId === "default" ? STAGE_LAYOUT_KEY : `${STAGE_LAYOUT_KEY}:${projectId}`;
+}
+
 const SNAPSHOTS_KEY = "director-stage-snapshots-v1";
 export const MAX_SNAPSHOTS = 20;
 
@@ -36,13 +42,14 @@ export function saveStageSnapshot(storage: Storage, ts: number, objects: unknown
 
 export function stageSpecForClip(
   storage: Storage,
-  filename: string
+  filename: string,
+  projectId = "default"
 ): { stage: StageSpec | null; warning: string | null } {
   const ts = Number(/^stage-clip-(\d+)/.exec(filename)?.[1]);
   const snapshot = readSnapshots(storage).find((s) => s.ts === ts);
   if (!snapshot) return { stage: null, warning: "No stage spec for this clip." };
 
-  const current = storage.getItem(STAGE_LAYOUT_KEY);
+  const current = storage.getItem(stageLayoutKey(projectId));
   const changed = current !== null && current !== JSON.stringify(snapshot.objects);
   return {
     stage: { schema: SCENE_SCHEMA, objects: snapshot.objects },

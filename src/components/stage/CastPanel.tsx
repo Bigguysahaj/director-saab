@@ -15,12 +15,14 @@ import { AddFromSheetForm } from "@/components/cast/AddFromSheet";
  * character sheet (and optional close-up) already exists, stored whole.
  */
 export function CastPanel({
+  projectId,
   open,
   onToggle,
   canAssign,
   assignedId,
   onAssign,
 }: {
+  projectId: string;
   open: boolean;
   onToggle: () => void;
   canAssign: boolean;
@@ -35,13 +37,15 @@ export function CastPanel({
     // Fetches /api/cast, so — same reasoning as Audition.tsx's own load — this
     // has to be an effect, not a lazy initializer or a render-time read.
     let cancelled = false;
-    loadCast().then((loaded) => {
-      if (!cancelled) setCast(loaded);
-    });
+    loadCast(projectId)
+      .then((loaded) => {
+        if (!cancelled) setCast(loaded);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, projectId]);
 
   return (
     <div className="relative">

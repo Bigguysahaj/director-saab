@@ -102,11 +102,13 @@ const FIELD = "rounded-sm border border-border bg-bg-panel px-2 py-1 text-xs tex
 export function SendTake({
   models,
   disabled,
+  projectId,
   onSubmit,
 }: {
   // Already filtered to models that accept a video reference.
   models: VideoModel[];
   disabled?: boolean;
+  projectId?: string;
   onSubmit: (body: GenerateTakeRequest, take: SubmittedTake) => void;
 }) {
   const [video, setVideo] = useState<Media | null>(null);
@@ -244,7 +246,7 @@ export function SendTake({
               className="text-[11px] text-fg-dim"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                setStageSpec(file ? stageSpecForClip(localStorage, file.name) : null);
+                setStageSpec(file ? stageSpecForClip(localStorage, file.name, projectId) : null);
                 if (!file) return setVideo(null);
                 pick(() => loadMedia(file, "video"), setVideo);
               }}

@@ -6,11 +6,12 @@ export default defineConfig({
   // /stage on a cold dev server — 30s default is too tight for CI.
   timeout: 90_000,
   fullyParallel: true,
-  // Project management changes the server's active project; run it after
-  // the existing suite so its mutations cannot overlap those tests.
+  // These two change the server's active project, which the stage layout
+  // follows; run them after the rest, one at a time, so they can't overlap.
   projects: [
-    { name: "app", testIgnore: "**/project-management.spec.ts" },
-    { name: "project-management", testMatch: "**/project-management.spec.ts", dependencies: ["app"] },
+    { name: "app", testIgnore: ["**/projects.spec.ts", "**/project-management.spec.ts"] },
+    { name: "projects", testMatch: "**/projects.spec.ts", dependencies: ["app"] },
+    { name: "project-management", testMatch: "**/project-management.spec.ts", dependencies: ["projects"] },
   ],
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
