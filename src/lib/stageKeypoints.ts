@@ -70,7 +70,7 @@ const TORSO_RADIUS = 0.2;
 const HEAD_RADIUS = 0.15;
 const CONTACT_EPSILON = 0.02;
 
-function project(world: THREE.Vector3, camera: THREE.Camera): [number, number] {
+export function project(world: THREE.Vector3, camera: THREE.Camera): [number, number] {
   const ndc = world.clone().project(camera);
   return [(ndc.x + 1) / 2, (1 - ndc.y) / 2];
 }
@@ -128,6 +128,25 @@ function capsules(world: Partial<Record<KeypointName, THREE.Vector3>>): Capsule[
   return out;
 }
 
+/** World positions of a mannequin's keypoints, read from its joint pivots. */
+export function worldKeypoints(joints: StageMannequin["joints"]): Partial<Record<KeypointName, THREE.Vector3>> {
+  const world: Partial<Record<KeypointName, THREE.Vector3>> = {};
+  for (const [pivot, name] of PIVOT_TO_KEYPOINT) {
+    const obj = joints[pivot];
+    if (obj) {
+      obj.updateWorldMatrix(true, false);
+      world[name] = obj.getWorldPosition(new THREE.Vector3());
+    }
+  }
+  const head = joints.head;
+  if (head) {
+    head.updateWorldMatrix(true, false);
+    world.head = head.localToWorld(HEAD_CENTER.clone());
+    world.nose = head.localToWorld(NOSE.clone());
+  }
+  return world;
+}
+
 export function projectStageKeypoints(
   camera: THREE.Camera,
   mannequins: StageMannequin[],
@@ -138,20 +157,7 @@ export function projectStageKeypoints(
   const worlds: Partial<Record<KeypointName, THREE.Vector3>>[] = [];
 
   const figures = mannequins.map((m) => {
-    const world: Partial<Record<KeypointName, THREE.Vector3>> = {};
-    for (const [pivot, name] of PIVOT_TO_KEYPOINT) {
-      const obj = m.joints[pivot];
-      if (obj) {
-        obj.updateWorldMatrix(true, false);
-        world[name] = obj.getWorldPosition(new THREE.Vector3());
-      }
-    }
-    const head = m.joints.head;
-    if (head) {
-      head.updateWorldMatrix(true, false);
-      world.head = head.localToWorld(HEAD_CENTER.clone());
-      world.nose = head.localToWorld(NOSE.clone());
-    }
+    const world = worldKeypoints(m.joints);
     worlds.push(world);
     const keypoints: StageKeypoints["figures"][number]["keypoints"] = {};
     for (const [name, v] of Object.entries(world) as [KeypointName, THREE.Vector3][]) {
