@@ -1,6 +1,7 @@
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { STAGE_LAYOUT_KEY } from "../../src/lib/stageSnapshots";
 
 // The dev server for e2e runs with DIRECTOR_DATA_DIR=.data-e2e (see
 // playwright.config.ts), so these tests never touch the real .data/.
@@ -87,6 +88,59 @@ test("a take sent in Gini-first-vid only shows in its own Dailies", async ({ pag
 
   await switchTo(page, "Gini-first-vid");
   await expect(page.getByRole("button", { name: /Gini walks into frame/ })).toBeVisible();
+});
+
+async function openStage(page: Page) {
+  await page.goto("/stage");
+  await expect(page.locator("canvas").first()).toBeVisible({ timeout: 30_000 });
+}
+
+// Mannequins in each saved layout, fewest first. The canvas can't be queried,
+// and the stage saves its layout on load and on every change.
+const savedLayouts = (page: Page) =>
+  page.evaluate(
+    (prefix) =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => (JSON.parse(localStorage.getItem(key)!) as { kind: string }[]).filter((o) => o.kind === "mannequin").length)
+        .sort(),
+    STAGE_LAYOUT_KEY
+  );
+
+test("each project keeps its own stage layout", async ({ page }) => {
+  await openStage(page);
+  await expect.poll(() => savedLayouts(page)).toHaveLength(1);
+  const [initial] = await savedLayouts(page);
+  await page.getByRole("button", { name: "+ Add", exact: true }).click();
+  await page.getByRole("button", { name: "+ Mannequin", exact: true }).click();
+  await expect.poll(() => savedLayouts(page)).toEqual([initial + 1]);
+
+  // The other project starts from the default layout.
+  await page.goto("/");
+  await switchTo(page, "Default");
+  await openStage(page);
+  await expect.poll(() => savedLayouts(page)).toEqual([initial, initial + 1]);
+
+  await page.goto("/");
+  await switchTo(page, "Gini-first-vid");
+  await openStage(page);
+  await page.waitForTimeout(500); // the auto-save after load
+  expect(await savedLayouts(page)).toEqual([initial, initial + 1]);
+});
+
+test("the default project keeps the old saved layout", async ({ page }) => {
+  await page.goto("/");
+  await switchTo(page, "Default");
+  await page.evaluate((key) => {
+    localStorage.setItem(key, JSON.stringify([{ id: 0, kind: "light", position: [0, 0, 0], rotation: [0, 0, 0] }]));
+  }, STAGE_LAYOUT_KEY);
+  await openStage(page);
+  await page.waitForTimeout(500); // the auto-save after load
+  const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), STAGE_LAYOUT_KEY);
+  expect(saved.map((o: { kind: string }) => o.kind)).toEqual(["light"]);
+
+  await page.goto("/");
+  await switchTo(page, "Gini-first-vid");
 });
 
 // Last in the sequence: it gives Gini-first-vid a cast member.

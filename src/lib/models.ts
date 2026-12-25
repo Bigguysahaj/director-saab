@@ -1,4 +1,4 @@
-import type { VideoModel } from "./types";
+import type { TokenRates, VideoModel } from "./types";
 
 // Human framing for known model slugs. Anything OpenRouter adds later still
 // renders correctly via deriveMeta() below — this table just makes the
@@ -120,23 +120,36 @@ function derivePricePerSecond(raw: Record<string, unknown>): number | undefined 
  * Seedance prices per token, with a separate (cheaper) rate once a video
  * reference is attached; derivePricePerSecond ignores both. The SKU naming
  * isn't documented, so: any "token" key, "video_input" in it marks the
- * video-input rate (every live key starts with "video_tokens"), and a
+ * video-input rate (every live key starts with "video_tokens"), a resolution
+ * in it ("_1080p", "_4k") marks a rate for that resolution only, and a
  * "million"-denominated key (or a value too large to be per-token) is
- * scaled down to USD per token.
+ * scaled down to USD per token. Without-audio rates are skipped: the
+ * estimate doesn't know whether audio is on, so it assumes it is.
  */
-function deriveTokenRates(raw: Record<string, unknown>): { token_rate?: number; video_input_token_rate?: number } {
+function deriveTokenRates(raw: Record<string, unknown>): Pick<VideoModel, "token_rate" | "video_input_token_rate" | "tier_token_rates"> {
   const skus = raw.pricing_skus as Record<string, string> | undefined;
   if (!skus || typeof skus !== "object") return {};
-  const out: { token_rate?: number; video_input_token_rate?: number } = {};
+  const base: TokenRates = {};
+  const tiers: Record<string, TokenRates> = {};
   for (const [key, value] of Object.entries(skus)) {
-    if (!key.includes("token")) continue;
+    if (!key.includes("token") || key.includes("without_audio")) continue;
     let n = Number(value);
     if (!Number.isFinite(n) || n <= 0) continue;
     if (key.includes("million") || n >= 0.01) n /= 1_000_000;
-    const field = key.includes("video_input") ? "video_input_token_rate" : "token_rate";
-    out[field] = Math.min(out[field] ?? Infinity, n);
+    const tier = /_(\d+[pk])(?=_|$)/i.exec(key)?.[1].toLowerCase();
+    const rates = tier ? (tiers[tier] ??= {}) : base;
+    rates[key.includes("video_input") ? "video_input_token_rate" : "token_rate"] = n;
   }
-  return out;
+  return { ...base, ...(Object.keys(tiers).length > 0 && { tier_token_rates: tiers }) };
+}
+
+/** The model's token rates at a resolution: its own if it has them, else the base ones. */
+export function tokenRates(model: VideoModel, resolution?: string): { rate?: number; videoInputRate?: number } {
+  const tier = model.tier_token_rates?.[resolution?.toLowerCase() ?? ""];
+  return {
+    rate: tier?.token_rate ?? model.token_rate,
+    videoInputRate: tier?.video_input_token_rate ?? model.video_input_token_rate,
+  };
 }
 
 // Research (OpenRouter openapi, 2026-10) says Seedance 2.x takes video and

@@ -41,7 +41,7 @@ function rosterPath(projectId: string): string {
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 function safeSegment(kind: string, value: string): string {
-  if (!SAFE_SEGMENT.test(value) || value.includes("..")) throw new Error(`Invalid ${kind}: ${value}`);
+  if (!SAFE_SEGMENT.test(value) || value.includes("..")) throw new InvalidCastInputError(`Invalid ${kind}: ${value}`);
   return value;
 }
 
@@ -65,9 +65,10 @@ async function writeRoster(projectId: string, roster: StoredCastMember[]): Promi
 }
 
 async function saveMemberImage(projectId: string, id: string, baseName: string, dataUrl: string): Promise<string> {
-  const parsed = parseDataUrl(dataUrl, "jpg");
-  if (!parsed) throw new Error("Not a base64 data URL");
-  const { buffer, ext } = parsed;
+  const parsed = parseDataUrl(dataUrl, "");
+  if (!parsed) throw new InvalidCastInputError("Not a base64 data URL");
+  const { mime, buffer, ext } = parsed;
+  if (!ext || !mime.toLowerCase().startsWith("image/")) throw new InvalidCastInputError(`Unsupported image type: ${mime}`);
   const dir = memberDir(projectId, id);
   await mkdir(dir, { recursive: true });
   const filename = safeSegment("filename", `${baseName}.${ext}`);
@@ -109,7 +110,7 @@ export async function updateMember(
 ): Promise<StoredCastMember> {
   const roster = await readRoster(projectId);
   const idx = roster.findIndex((m) => m.id === id);
-  if (idx === -1) throw new Error(`Cast member ${id} not found`);
+  if (idx === -1) throw new CastMemberNotFoundError(id);
   const member = { ...roster[idx] };
 
   if (patch.name !== undefined) member.name = patch.name;
@@ -134,6 +135,7 @@ export async function updateMember(
     member.shots = {};
   }
 
+  const oldShots = Object.values(member.shots);
   if (patch.shots) {
     const shots: Record<string, StoredShot> = {};
     for (const [shotId, shot] of Object.entries(patch.shots)) {
@@ -147,7 +149,7 @@ export async function updateMember(
   const dir = memberDir(projectId, id);
   let candidates = [...(member.candidates ?? [])];
   const findCandidate = (filename: string) => {
-    if (!candidates.includes(safeSegment("filename", filename))) throw new Error(`Candidate ${filename} not found`);
+    if (!candidates.includes(safeSegment("filename", filename))) throw new CandidateNotFoundError(filename);
     return filename;
   };
 
@@ -184,6 +186,12 @@ export async function updateMember(
 
   roster[idx] = member;
   await writeRoster(projectId, roster);
+  // Old shots the new set doesn't reuse go last, so the roster on disk never
+  // points at a file that's already gone.
+  const kept = new Set(Object.values(member.shots).map((shot) => shot.file));
+  await Promise.all(
+    oldShots.filter((shot) => !kept.has(shot.file)).map((shot) => rm(path.join(dir, shot.file), { force: true }))
+  );
   return member;
 }
 
@@ -221,6 +229,13 @@ export function toClientMember(projectId: string, m: StoredCastMember) {
 export class CastMemberNotFoundError extends Error {
   constructor(id: string) { super(`Cast member ${id} not found`); }
 }
+
+export class CandidateNotFoundError extends Error {
+  constructor(filename: string) { super(`Candidate ${filename} not found`); }
+}
+
+/** The request itself is wrong: a bad data URL, image type or filename. */
+export class InvalidCastInputError extends Error {}
 
 /** Save a complete independent copy before removing anything from the source. */
 export async function transferMember(
