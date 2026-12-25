@@ -50,7 +50,7 @@ describe("GET /api/generate/[id]", () => {
 
     await runLater();
     expect(await readTake("job-1")).toMatchObject({ status: "completed", cost: 0.42 });
-    expect((await readTakeOutput("job-1"))?.video.toString()).toBe("video");
+    expect(await readTakeOutput("job-1")).toMatchObject({ video: Buffer.from("video") });
   });
 
   it.each(["failed", "cancelled", "expired"] as const)("records a %s job and its reason without downloading", async (status) => {
