@@ -20,6 +20,9 @@ string on every navigation.
 
 `<data>` is `DIRECTOR_DATA_DIR`, or `.data` under the working directory when
 that variable is unset (`src/lib/dataRoot.ts`). The directory is gitignored.
+With R2 set, new media (cast images, Screen Test results, videos, references)
+goes to the bucket under `<id>/` instead, and only the JSON records stay on
+disk. See [what is stored](images-and-takes.md#what-is-stored).
 `default` keeps the older paths and keys so data from before projects carries
 over.
 
@@ -45,8 +48,8 @@ made in another tab is invisible until reload:
   active when it starts. The server fixes the project before generating, so a
   switch during the run does not move the result.
 - The cast and Screen Test routes accept `?project=<id>`. An unknown id is 404.
-  Omitting the parameter uses `activeId`. Image URLs carry the id, so they keep
-  working after a switch.
+  Omitting the parameter uses `activeId`. Image URLs carry the id, or are public
+  R2 links, so they keep working after a switch.
 
 `POST /api/generate` accepts `project` on the body. Studio sends the project
 that was showing when the user pressed Action or Send take. The take goes into
@@ -100,8 +103,8 @@ does not check at all.
 
 Order in `deleteProject`:
 
-1. `mediaStore().deleteAll(id)`. Reference objects are public by URL, so
-   they go first. A store error (including a partial `R2_*` configuration)
+1. `mediaStore().deleteAll(id)`: everything under `<id>/` in R2, or the
+   reference files on disk. These are public by URL, so they go first. A store error (including a partial `R2_*` configuration)
    throws and leaves the project and its folder in place, so the delete can be
    retried.
 2. The project's take folders, videos included, then its take index
@@ -123,8 +126,8 @@ in** (copy) from other projects. A member card can copy or move into another
 project.
 
 `transferMember` writes a full copy first: new id `cast-<uuid>`, `stageColor`
-cleared, image files copied, then the target `roster.json` updated. A failure
-in that stretch deletes the new member folder and leaves the source roster
+cleared, images copied (on disk or within R2), then the target `roster.json` updated. A failure
+in that stretch deletes the new copies and leaves the source roster
 unchanged. `move` deletes the source member only after that copy is in place.
 Copying the same member twice creates two independent ids.
 
@@ -145,6 +148,6 @@ stand on. Screen Test's "this is a /stage photo" path selects members by
 - `src/lib/castStore.ts` — roster path and `transferMember`.
 - `src/lib/history.ts` — per-project Dailies keys.
 - `src/lib/takeLog.ts`, `src/lib/takeIndex.ts` — take records and each project's list of them.
-- `src/lib/mediaStore.ts`, `src/lib/mediaReference.ts` — public reference objects.
+- `src/lib/mediaStore.ts`, `src/lib/mediaReference.ts` — media in R2, and public reference files.
 - `src/lib/screenTestStore.ts` — each project's Screen Test history.
 - `src/lib/stageSnapshots.ts` — `stageLayoutKey`. `src/components/stage/StageSceneClient.tsx` picks the project the stage opens.
