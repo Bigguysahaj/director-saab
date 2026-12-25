@@ -2,6 +2,8 @@
 
 Cheap, deterministic, CPU-only checks for the two AI image outputs. CI runs them on stored input/output pairs, with no API calls.
 
+In CI they run every Monday, from **Actions > Eval > Run workflow**, or on a PR when you add the `run-evals` label (remove and add it again to re-run).
+
 ```sh
 npm run eval:setup        # once: venv in evals/.venv + pinned deps
 npm run eval              # all golden cases (about 5 s warm; weights download on first run)
