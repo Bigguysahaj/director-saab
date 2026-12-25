@@ -5,12 +5,14 @@ import { Audition } from "./Audition";
 const GEMINI = "google/gemini-3.1-flash-lite-image";
 const FLASH = "bytedance-seed/seedream-5-0-flash";
 type Member = { id: string; name: string; photo: string; shots: Record<string, { image: string; cost: number }>; stageColor: null; sheet: string; closeup: string; candidates: string[] };
+let sheetResponse: { body: unknown; status: number };
 let sheetBodies: { model?: string }[];
 let editBodies: { image: string; prompt: string; model?: string }[];
 let patches: Record<string, unknown>[];
 let patchResponse: Member | null;
 
 function setup(overrides: Partial<Member> = {}) {
+  sheetResponse = { body: { error: "stop here" }, status: 502 };
   sheetBodies = [];
   editBodies = [];
   patches = [];
@@ -30,7 +32,7 @@ function setup(overrides: Partial<Member> = {}) {
     });
     if (url === "/api/character-sheet") {
       sheetBodies.push(JSON.parse(String(init?.body)));
-      return json({ error: "stop here" }, 502);
+      return json(sheetResponse.body, sheetResponse.status);
     }
     if (url === "/api/image-edit") {
       editBodies.push(JSON.parse(String(init?.body)));
@@ -95,6 +97,30 @@ describe("Audition image model", () => {
     expect(link.getAttribute("href")).toBe("/front.png");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Audition sheet errors", () => {
+  const generate = () => screen.getByRole("button", { name: "Generate character sheet" }) as HTMLButtonElement;
+
+  it("shows the error when generating the sheet fails", async () => {
+    setup();
+    await picker();
+    fireEvent.click(generate());
+    expect((await screen.findByRole("alert")).textContent).toBe("stop here");
+    await waitFor(() => expect(generate().disabled).toBe(false));
+  });
+
+  it("clears the sheet error on the next try", async () => {
+    setup();
+    await picker();
+    fireEvent.click(generate());
+    await screen.findByRole("alert");
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    sheetResponse = { body: { image: "data:image/png;base64,GRID", cost: 0.03 }, status: 200 };
+    fireEvent.click(generate());
+    await waitFor(() => expect(sheetBodies).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

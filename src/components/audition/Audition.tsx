@@ -155,6 +155,7 @@ export function Audition() {
   async function generateSheet(member: CastMember) {
     if (!member.photo || generatingId) return;
     setGeneratingId(member.id);
+    setCastError(null);
     try {
       const photoDataUrl = await urlToDataUrl(member.photo);
       const res = await fetch("/api/character-sheet", {
@@ -162,13 +163,13 @@ export function Audition() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ photo: photoDataUrl, model: sheetModel }),
       });
-      const data = await res.json();
-      if (res.ok) {
-        const shots = await cropGrid(data.image, data.cost, data.model);
-        await patchMember(member.id, { shots });
-      }
-    } catch {
-      // Leave the member's shots unchanged on failure.
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.error ?? "Couldn't generate the sheet");
+      const shots = await cropGrid(data.image, data.cost, data.model);
+      await patchMember(member.id, { shots });
+    } catch (err) {
+      // The member's shots stay as they were.
+      setCastError(err instanceof Error ? err.message : "Couldn't generate the sheet");
     }
     setGeneratingId(null);
   }
