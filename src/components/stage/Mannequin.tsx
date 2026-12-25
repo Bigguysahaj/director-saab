@@ -1,5 +1,6 @@
 import type { ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
+import { RIG } from "../../lib/poses/model";
 import { DEFAULT_POSE, type JointKey, type MannequinPose, type Vec3 } from "./types";
 
 type ItemProps = {
@@ -84,8 +85,8 @@ export function Mannequin({
     />
   );
 
-  function pivot(joint: JointKey, position: Vec3, children: React.ReactNode) {
-    return <JointPivot key={joint} joint={joint} position={position} rotation={resolvedPose[joint]}
+  function pivot(joint: JointKey, children: React.ReactNode) {
+    return <JointPivot key={joint} joint={joint} position={RIG[joint].offset} rotation={resolvedPose[joint]}
       poseMode={poseMode} active={activeJoint === joint} onSelectJoint={onSelectJoint} jointRef={jointRef}>
       {children}
     </JointPivot>;
@@ -95,23 +96,23 @@ export function Mannequin({
       <capsuleGeometry args={[radius, length - radius * 2, 6, 12]} />{limbMaterial}
     </mesh>;
   }
-  function arm(side: "left" | "right", x: number) {
-    return pivot(`${side}Arm`, [x, 0.53, 0], <>
+  function arm(side: "left" | "right") {
+    return pivot(`${side}Arm`, <>
       {segment(0.29, 0.06)}
-      {pivot(`${side}Elbow`, [0, -0.29, 0], <>
+      {pivot(`${side}Elbow`, <>
         {segment(0.26, 0.05)}
-        {pivot(`${side}Hand`, [0, -0.26, 0], <mesh position={[0, -0.065, 0]} castShadow>
+        {pivot(`${side}Hand`, <mesh position={[0, -0.065, 0]} castShadow>
           <boxGeometry args={[0.085, 0.13, 0.055]} />{limbMaterial}
         </mesh>)}
       </>)}
     </>);
   }
-  function leg(side: "left" | "right", x: number) {
-    return pivot(`${side}Leg`, [x, 0.86, 0], <>
+  function leg(side: "left" | "right") {
+    return pivot(`${side}Leg`, <>
       {segment(0.4, 0.08)}
-      {pivot(`${side}Knee`, [0, -0.4, 0], <>
+      {pivot(`${side}Knee`, <>
         {segment(0.38, 0.065)}
-        {pivot(`${side}Foot`, [0, -0.38, 0], <mesh position={[0, -0.035, 0.06]} castShadow>
+        {pivot(`${side}Foot`, <mesh position={[0, -0.035, 0.06]} castShadow>
           <boxGeometry args={[0.13, 0.09, 0.25]} />{limbMaterial}
         </mesh>)}
       </>)}
@@ -120,11 +121,11 @@ export function Mannequin({
   return (
     <group ref={(g) => objRef(id, g)} position={position} rotation={rotation}
       onClick={(e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelect(id); }}>
-      {leg("left", -0.12)}{leg("right", 0.12)}
-      {pivot("spine", [0, 0.86, 0], <>
+      {leg("left")}{leg("right")}
+      {pivot("spine", <>
         <mesh position={[0, 0.26, 0]} castShadow><boxGeometry args={[0.4, 0.52, 0.25]} />{limbMaterial}</mesh>
-        {arm("left", -0.27)}{arm("right", 0.27)}
-        {pivot("head", [0, 0.58, 0], <>
+        {arm("left")}{arm("right")}
+        {pivot("head", <>
           <mesh position={[0, 0.12, 0]} castShadow><sphereGeometry args={[0.15, 24, 24]} />{limbMaterial}</mesh>
           <mesh position={[0, 0.12, 0.145]}><boxGeometry args={[0.045, 0.045, 0.045]} />{limbMaterial}</mesh>
         </>)}

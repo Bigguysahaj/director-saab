@@ -31,6 +31,25 @@ export const JOINT_LABELS: Record<JointKey, string> = {
 
 export const JOINTS = Object.keys(DEFAULT_POSE) as JointKey[];
 
+/** Where each joint sits on the joint it hangs from (null: the figure's root).
+ * Mannequin.tsx draws from this and stageFrames.ts works out positions from it. */
+export const RIG: Record<JointKey, { parent: JointKey | null; offset: Vec3 }> = {
+  leftLeg: { parent: null, offset: [-0.12, 0.86, 0] },
+  leftKnee: { parent: "leftLeg", offset: [0, -0.4, 0] },
+  leftFoot: { parent: "leftKnee", offset: [0, -0.38, 0] },
+  rightLeg: { parent: null, offset: [0.12, 0.86, 0] },
+  rightKnee: { parent: "rightLeg", offset: [0, -0.4, 0] },
+  rightFoot: { parent: "rightKnee", offset: [0, -0.38, 0] },
+  spine: { parent: null, offset: [0, 0.86, 0] },
+  leftArm: { parent: "spine", offset: [-0.27, 0.53, 0] },
+  leftElbow: { parent: "leftArm", offset: [0, -0.29, 0] },
+  leftHand: { parent: "leftElbow", offset: [0, -0.26, 0] },
+  rightArm: { parent: "spine", offset: [0.27, 0.53, 0] },
+  rightElbow: { parent: "rightArm", offset: [0, -0.29, 0] },
+  rightHand: { parent: "rightElbow", offset: [0, -0.26, 0] },
+  head: { parent: "spine", offset: [0, 0.58, 0] },
+};
+
 /** Copy all arrays so library assets and live figures never share mutable rotations. */
 export function resolvePose(pose: Partial<MannequinPose> = {}): MannequinPose {
   return Object.fromEntries(JOINTS.map((joint) => [joint, [...(pose[joint] ?? DEFAULT_POSE[joint])]])) as MannequinPose;
