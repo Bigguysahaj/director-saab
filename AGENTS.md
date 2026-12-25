@@ -21,6 +21,18 @@ Follow this for every feature, fix, or idea that turns into work — including w
 6. **Focused PR.** One PR per issue, branch named `fix/<problem>` or `feat/<feature>`, PR title starts with the ticket ID, body links the issue (`Closes #n`).
 7. **Stale tests.** If a test or eval no longer earns its place, ask the owner before removing it; remove only on approval.
 
+# Test rules
+
+Why, and the numbers behind them: `docs/ci-audit.md`.
+
+1. **A bug fix adds one test**, at the cheapest level that shows the bug.
+2. **A feature tests what the user can see or lose**, not how the code is arranged.
+3. **A new browser test needs a reason in the PR**: why a unit test can't catch it.
+4. **No fixed waits and no screenshots that nothing checks** in browser tests.
+5. **Tests come with the change they protect.** No PRs that only raise coverage.
+6. **A test that is flaky twice gets an issue.** Fix it, or ask the owner before removing it.
+7. **Moving code to make it testable is its own issue**, never hidden in a test PR.
+
 # Working in parallel (agents and worktrees)
 
 The owner's main checkout is theirs. Never run `git checkout`, `git switch` or `git reset` there, and never edit files in it, unless the owner asked you to.

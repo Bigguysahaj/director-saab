@@ -2,7 +2,7 @@
 // Written before the implementation: these fail until it lands.
 import { describe, expect, it } from "vitest";
 import purseHook from "../../../docs/scenes/purse-hook.json";
-import { interpolatePose, upsertKeyframe } from "./keyframes";
+import { interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
 import { parseScene } from "./scene";
 import { DEFAULT_POSE, type Keyframe } from "./types";
 
@@ -25,6 +25,19 @@ describe("interpolatePose", () => {
     expect(interpolatePose(frames, 99)!.spine[0]).toBeCloseTo(0);
   });
 
+  it("returns a pose the caller can edit without moving the stored keys", () => {
+    const held = interpolatePose(frames, -1)!;
+    const mid = interpolatePose(frames, 2)!;
+    held.spine[0] = 9;
+    mid.head[0] = 9;
+    expect(frames[0].pose!.spine[0]).toBeCloseTo(0.6);
+    expect(frames[0].pose!.head[0]).toBeCloseTo(0.4);
+    expect(frames[1].pose!.head[0]).toBe(0);
+    expect(held).not.toBe(frames[0].pose);
+    expect(mid).not.toBe(frames[0].pose);
+    expect(mid).not.toBe(frames[1].pose);
+  });
+
   it("returns null when no keyframe carries a pose (static pose applies)", () => {
     expect(interpolatePose([{ time: 0, position: [0, 0, 0], rotation: [0, 0, 0] }], 1)).toBeNull();
     expect(interpolatePose(undefined, 1)).toBeNull();
@@ -38,6 +51,13 @@ describe("interpolatePose", () => {
   it("fills joints missing from a partial pose with DEFAULT_POSE", () => {
     const partial: Keyframe[] = [{ time: 0, position: [0, 0, 0], rotation: [0, 0, 0], pose: { spine: [0.5, 0, 0] } as never }];
     expect(interpolatePose(partial, 0)!.leftLeg).toEqual(DEFAULT_POSE.leftLeg);
+  });
+
+  it("moves between the two nearest keys when there are three, in any order", () => {
+    const key = (time: number, spine: number): Keyframe => ({ time, position: [time * time, 0, 0], rotation: [0, 0, 0], pose: { ...DEFAULT_POSE, spine: [spine, 0, 0] } });
+    const keys = [key(8, 0.8), key(0, 0), key(4, 0.2)];
+    expect(interpolatePose(keys, 6)!.spine[0]).toBeCloseTo(0.5);
+    expect(interpolateTransform(keys, 6)!.position[0]).toBeCloseTo(40);
   });
 });
 

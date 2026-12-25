@@ -116,37 +116,55 @@ tries again.
 
 The rendered video is saved when a poll sees the job complete, so nothing is
 saved while no page is polling. `GET /api/generate/[id]/content` serves the
-saved file, which outlives the OpenRouter link, and streams from OpenRouter
-until there is one.
+saved copy, which outlives the OpenRouter link: a redirect when it is in R2,
+the file when it is on disk. Until there is one it streams from OpenRouter and,
+with R2 set, tries the save again.
 
 ## What is stored
 
-`DIRECTOR_DATA_DIR` overrides the root (default `.data`, gitignored).
+`DIRECTOR_DATA_DIR` overrides the root (default `.data`, gitignored). Records
+(JSON files) are always on disk. The media in this table is on disk only when
+R2 is not set.
 
 | Path | Contents |
 | --- | --- |
 | `projects/projects.json` | Project list and the active project. The active id is server-side, so all pages share it. |
 | `projects/<id>/cast/` | That project's roster, photos, sheets, and candidates. |
 | `projects/<id>/screen-test/` | That project's Screen Test history. Default's is `screen-test/` at the root, from before it was per project. |
-| `media/<project>/<uuid>.<ext>` | Local reference files published for OpenRouter. R2 uses the same key layout in the bucket. |
+| `media/<project>/<uuid>.<ext>` | Reference files published for OpenRouter. |
 | `takes/<jobId>/` | `take.json`, reference files, optional `stage.json`, and the output video once the job completes. |
 | `takes/.index/<project>.json` | The project's take ids and highest take number. Rebuilt from the takes if it is missing or unreadable. |
+
+With all five `R2_*` variables set, new media goes to the bucket instead
+(`src/lib/mediaStore.ts`):
+
+| Key | Contents |
+| --- | --- |
+| `<project>/<uuid>.<ext>` | Reference files. |
+| `<project>/cast/<memberId>/` | Cast images. |
+| `<project>/screen-test/` | Screen Test results. |
+| `<project>/takes/<jobId>/` | The rendered video. |
+
+A record holds a bare filename for a file on disk and the full key for one in
+R2, so older files on disk keep working after R2 is set. They are not moved.
 
 Dailies (`src/lib/history.ts`) are a separate browser reel: `localStorage`,
 per project, 60 takes. Clearing site data clears Dailies and leaves the take
 log.
 
-`logSubmittedTake` stores the browser's `data:` bytes in the take folder. The
-provider receives the published https URLs, not those files. The video is
-saved as `<project>_take-<NN>_<YYYYMMDD-HHMM>.mp4` (local time), numbered per
+On disk, `logSubmittedTake` stores the browser's `data:` bytes in the take
+folder; the provider receives the published https URLs, not those files. With
+R2 set, the log keeps the R2 links that were sent. The video is saved as
+`<project>_take-<NN>_<YYYYMMDD-HHMM>.mp4` (local time), numbered per
 project. Takes logged before numbering keep `output.mp4`.
 
-Deleting a project removes its reference media first. If that throws
+Deleting a project removes its media first: everything under its R2 prefix, or
+its reference files on disk. If that throws
 (including a partial `R2_*` config), the project is left in place and the
 delete can be retried. Its takes, cast, and Screen Test history go after
-that. Deleting the final project recreates **Default**. Reference files are
-public to anyone with the URL. Nothing else deletes them; `untitled/` media
-is not tied to a project delete.
+that. Deleting the final project recreates **Default**. Reference files, and
+everything in R2, are public to anyone with the URL. Only a project delete
+removes reference files and saved videos; `untitled/` media is not tied to one.
 
 ## Pitfalls
 

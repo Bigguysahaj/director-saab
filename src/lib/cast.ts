@@ -3,7 +3,7 @@ export type CastMemberShot = { image: string; cost: number; model?: string };
 export type CastMember = {
   id: string;
   name: string;
-  photo: string; // URL served from /api/cast/[id]/file/[filename], "" if none
+  photo: string; // URL: /api/cast/[id]/file/[filename], or a public R2 link; "" if none
   shots: Record<string, CastMemberShot>; // shotId -> generated result
   stageColor: string | null; // hex of the mannequin this member is currently assigned to on /stage, if any (see CastPanel.tsx)
   sheet: string; // ready-made character sheet URL, "" if none
@@ -27,12 +27,12 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-// Cast images are URLs served from disk, not data URLs — but the image-gen
-// routes forward them straight to the provider as input_references, which
-// needs either a data URL or a publicly reachable one. Re-fetching as a data
-// URL keeps those routes provider-agnostic instead of teaching them about
-// our on-disk file layout.
+// Cast images are URLs, not data URLs — but the image-gen routes forward them
+// straight to the provider as input_references, which needs either a data URL
+// or a publicly reachable one. An image in R2 already has a public https link,
+// so it goes as-is; one served from this app's disk is re-fetched as a data URL.
 export async function urlToDataUrl(url: string): Promise<string> {
+  if (url.startsWith("https://")) return url;
   const res = await fetch(url);
   if (!res.ok) throw new Error("Couldn't load that image.");
   return blobToDataUrl(await res.blob());

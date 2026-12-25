@@ -2,6 +2,8 @@
 
 A minimal, cinematic front end for AI video generation over [OpenRouter's video API](https://openrouter.ai/docs/guides/overview/multimodal/video-generation) — Seedance 2.5 first, but the model picker is driven live from OpenRouter's `/api/v1/videos/models` catalog, so anything else OpenRouter adds there (Veo, Hailuo, Wan, Grok Imagine, ...) shows up automatically.
 
+A film is a project. The cast, Dailies strip, take log, stage layout, and Screen Test history each belong to one. See [projects](docs/architecture/projects.md).
+
 ## Setup
 
 ```bash
@@ -20,7 +22,7 @@ Two other keys are optional, and also server-only:
 - `ARK_API_KEY` — BytePlus ModelArk, for Seedream image models (`modelark/…`) on Audition and Screen Test. Without it those models are left out of the picker, and a request for one returns 501.
 - `ELEVENLABS_API_KEY` — voice lines in Send take. Without it, voice listing returns 503; an uploaded MP3 or WAV still works.
 
-`DIRECTOR_DATA_DIR` overrides the `.data` directory (projects, cast, takes, screen tests, and local reference media). Leave it unset in normal dev. Restart `npm run dev` after changing environment variables.
+`DIRECTOR_DATA_DIR` overrides the `.data` directory (projects, cast, takes, screen tests, and local media). Leave it unset in normal dev. Restart `npm run dev` after changing environment variables.
 
 ### Sending takes with reference media
 
@@ -34,6 +36,8 @@ R2_BUCKET=
 R2_PUBLIC_BASE_URL=
 ```
 
+With R2 set, every new media file goes there: take references, finished takes, cast images and screen tests. The browser loads them from their public link. Files already in `.data/` stay on disk and keep working.
+
 Use the bucket's public `https` URL (an `r2.dev` URL or a custom domain) for `R2_PUBLIC_BASE_URL`. Partial R2 configuration is an error. Restart `npm run dev` after changing environment variables.
 
 For local disk storage instead, leave all R2 variables empty. References are stored under `.data/media/<project>/`; expose the dev server with ngrok:
@@ -44,7 +48,7 @@ ngrok http 3000
 PUBLIC_MEDIA_BASE_URL=https://<your-subdomain>.ngrok-free.app
 ```
 
-Without R2 or an https `PUBLIC_MEDIA_BASE_URL`, sending reference media fails with a configuration error. Files in either store are public to anyone with the link. They are not expired on a timer. Deleting a project removes that project's reference media. Other cleanup is tracked in ENG-027 (issue #52, storage page).
+Without R2 or an https `PUBLIC_MEDIA_BASE_URL`, sending reference media fails with a configuration error. Files in either store are public to anyone with the link. They are not expired on a timer. Deleting a project removes that project's media. Other cleanup is tracked in ENG-027 (issue #52, storage page).
 
 The browser still sends `data:` URLs through `/api/generate`, and the server uploads them. Vercel limits request bodies to about 4.5 MB, so large video references need presigned direct-to-R2 uploads as a follow-up.
 
@@ -55,12 +59,12 @@ The browser still sends `data:` URLs through `/api/generate`, and the server upl
 - `src/app/api/generate` — submits a job (`POST /api/v1/videos`), first swapping `data:` references for public R2 or local storage links.
 - `src/app/api/media/[project]/[filename]` — serves those stored references to OpenRouter.
 - `src/app/api/generate/[id]` — polls job status, and saves the finished video to the take log.
-- `src/app/api/generate/[id]/content` — serves the finished video from the take log. Until it is saved there, it streams from OpenRouter through the server, since OpenRouter's content endpoint needs the same `Authorization` header as the rest of the API (it can't be linked to directly from the browser).
+- `src/app/api/generate/[id]/content` — redirects to the finished video in R2, or serves it from disk. Until a copy is saved it streams from OpenRouter, since OpenRouter's content endpoint needs the same `Authorization` header as the rest of the API (it can't be linked to directly from the browser).
 - `src/lib/imageProvider.ts` — image calls. A `modelark/…` id goes to ModelArk; anything else goes to OpenRouter. A missing key for that provider is a 501.
 - `src/app/api/character-sheet`, `src/app/api/image-edit`, `src/app/api/screen-test` — paid image jobs (a 9-shot sheet grid, one sheet edit, a screen test).
 - `src/app/api/image-models` — the DoP picker: live OpenRouter image models that accept at least two references, plus ModelArk models when `ARK_API_KEY` is set.
 - `src/app/api/tts` and `src/app/api/tts/voices` — ElevenLabs voice lines for Send take.
-- `src/lib/takeLog.ts` — every submitted video job is logged under `.data/takes/<jobId>/`.
+- `src/lib/takeLog.ts` — every submitted video job is logged under `.data/takes/<jobId>/`; with R2 set, its media is in R2.
 - `src/components/Studio.tsx` — the page: prompt, model/duration/resolution/aspect-ratio controls, the viewer, and the "Dailies" history strip (persisted to `localStorage`, per project).
 
 Image providers, Send take references, voice lines, and the on-disk layout are written up in [images, voice, and takes](docs/architecture/images-and-takes.md).
@@ -101,3 +105,7 @@ and text/voice control described there are not implemented.
 
 Paused work: [pose library handoff, 2026-09-25](docs/handoffs/2026-09-25-pose-library.md)
 records implementation status and the remaining browser verification.
+
+Blocking, the `director-stage-scene/v1` file, camera moves, and clip capture
+are in [stage architecture](docs/architecture/stage.md). The worked scene is
+[`docs/scenes/purse-hook.json`](docs/scenes/purse-hook.json).

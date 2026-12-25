@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 const store = vi.hoisted(() => ({ delete: vi.fn(), deleteAll: vi.fn() }));
-vi.mock("./mediaStore", () => ({ mediaStore: () => store }));
+vi.mock("./mediaStore", async (original) => ({ ...(await original<typeof import("./mediaStore")>()), mediaStore: () => store }));
 // Every path the store reads, so a test can check what it didn't read.
 const reads = vi.hoisted(() => [] as string[]);
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -122,6 +122,15 @@ describe("takeLog", () => {
     expect((await readFile(path.join(takeDir("job-done"), take.output!))).toString()).toBe("video-out");
   });
 
+  it("keeps a recorded cost when a later result omits one", async () => {
+    await logSubmittedTake({ id: "job-cost", request });
+    const fetchOutput = vi.fn(async () => new Response("video-out"));
+    await recordTakeResult("job-cost", { status: "completed", cost: 0.21 }, fetchOutput);
+    await recordTakeResult("job-cost", { status: "completed" }, fetchOutput);
+    expect(fetchOutput).toHaveBeenCalledTimes(1);
+    expect(await readTake("job-cost")).toMatchObject({ status: "completed", cost: 0.21, output: expect.stringMatching(/\.mp4$/) });
+  });
+
   it("downloads once when two completed polls arrive together", async () => {
     await logSubmittedTake({ id: "job-race", request });
     // Slow download, so both polls are past the "file exists?" check before it lands.
@@ -156,6 +165,20 @@ describe("takeLog", () => {
     expect((await readTake("job-retry")).output).toMatch(/\.mp4$/);
   });
 
+  it("records a zero cost over an earlier one", async () => {
+    await logSubmittedTake({ id: "job-free", request });
+    await recordTakeResult("job-free", { status: "in_progress", cost: 1.5 }, vi.fn());
+    await recordTakeResult("job-free", { status: "completed", cost: 0 }, async () => new Response("video-out"));
+    expect((await readTake("job-free")).cost).toBe(0);
+  });
+
+  it("clears the error when a take that looked failed completes", async () => {
+    await logSubmittedTake({ id: "job-recover", request });
+    await recordTakeResult("job-recover", { status: "failed", error: "timed out" }, vi.fn());
+    await recordTakeResult("job-recover", { status: "completed" }, async () => new Response("video-out"));
+    expect(await readTake("job-recover")).toMatchObject({ status: "completed", error: null, output: expect.stringMatching(/\.mp4$/) });
+  });
+
   it("records a failed take with its error and no output", async () => {
     await logSubmittedTake({ id: "job-fail", request });
     const fetchOutput = vi.fn();
@@ -179,6 +202,9 @@ describe("takeLog", () => {
 
   it("rejects ids that could escape the takes folder", async () => {
     await expect(logSubmittedTake({ id: "../evil", request })).rejects.toThrow();
+    await expect(logSubmittedTake({ id: "job/1", request })).rejects.toThrow(/invalid take id/i);
+    await expect(readTake("..")).rejects.toThrow(/invalid take id/i);
+    expect(await readdir(root)).toEqual([]);
   });
 
   it("saves first and last frames, and keeps an https frame URL as-is", async () => {
