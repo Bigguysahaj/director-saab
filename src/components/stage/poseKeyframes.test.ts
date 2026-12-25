@@ -25,6 +25,19 @@ describe("interpolatePose", () => {
     expect(interpolatePose(frames, 99)!.spine[0]).toBeCloseTo(0);
   });
 
+  it("returns a pose the caller can edit without moving the stored keys", () => {
+    const held = interpolatePose(frames, -1)!;
+    const mid = interpolatePose(frames, 2)!;
+    held.spine[0] = 9;
+    mid.head[0] = 9;
+    expect(frames[0].pose!.spine[0]).toBeCloseTo(0.6);
+    expect(frames[0].pose!.head[0]).toBeCloseTo(0.4);
+    expect(frames[1].pose!.head[0]).toBe(0);
+    expect(held).not.toBe(frames[0].pose);
+    expect(mid).not.toBe(frames[0].pose);
+    expect(mid).not.toBe(frames[1].pose);
+  });
+
   it("returns null when no keyframe carries a pose (static pose applies)", () => {
     expect(interpolatePose([{ time: 0, position: [0, 0, 0], rotation: [0, 0, 0] }], 1)).toBeNull();
     expect(interpolatePose(undefined, 1)).toBeNull();
