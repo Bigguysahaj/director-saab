@@ -147,6 +147,18 @@ export function Audition() {
     await patchMember(id, { photo: dataUrl });
   }
 
+  /** Whether the new name was saved. */
+  async function handleRename(id: string, name: string) {
+    setCastError(null);
+    try {
+      await patchMember(id, { name });
+      return true;
+    } catch (err) {
+      setCastError(err instanceof Error ? err.message : "Rename failed");
+      return false;
+    }
+  }
+
   async function handleDelete(id: string) {
     await deleteMember(id, projectId ?? undefined);
     setCast((prev) => prev.filter((c) => c.id !== id));
@@ -256,7 +268,7 @@ export function Audition() {
             onModel={pickSheetModel}
             onPatch={(patch) => patchMember(member.id, patch)}
             generating={generatingId === member.id}
-            onRename={(name) => patchMember(member.id, { name })}
+            onRename={(name) => handleRename(member.id, name)}
             onPhoto={(file) => handlePhoto(member.id, file)}
             onGenerate={() => generateSheet(member)}
             onDelete={() => handleDelete(member.id)}
@@ -293,7 +305,7 @@ function CastCard({
   onModel: (id: string) => void;
   onPatch: (patch: Parameters<typeof updateMember>[1]) => Promise<CastMember>;
   generating: boolean;
-  onRename: (name: string) => void;
+  onRename: (name: string) => Promise<boolean>;
   onPhoto: (file: File | null) => void;
   onGenerate: () => void;
   onDelete: () => void;
@@ -302,12 +314,22 @@ function CastCard({
   onTransfer: (targetId: string, mode: "copy" | "move") => Promise<void>;
 }) {
   const [targetId, setTargetId] = useState("");
+  // The name as typed, until it's saved; null shows the saved name.
+  const [draftName, setDraftName] = useState<string | null>(null);
   const [viewing, setViewing] = useState<{ src: string; label: string } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const spent = Object.values(member.shots).reduce((sum, s) => sum + s.cost, 0);
   const hasShots = Object.keys(member.shots).length > 0;
   // A supplied sheet is the member's reference, so the card works with it instead of asking to generate.
   const hasSheet = !!member.sheet;
+
+  async function saveName() {
+    if (draftName === null) return;
+    // A failed save keeps the draft, so leaving the field again retries it.
+    if (draftName !== member.name && !(await onRename(draftName))) return;
+    // Unless more was typed while this was saving.
+    setDraftName((current) => (current === draftName ? null : current));
+  }
 
   return (
     <div className="rounded-2xl border border-border bg-bg-panel p-5">
@@ -325,9 +347,14 @@ function CastCard({
           )}
           <div className="flex flex-col gap-2">
             <input
-              value={member.name}
+              value={draftName ?? member.name}
               disabled={transferBusy}
-              onChange={(e) => onRename(e.target.value)}
+              onChange={(e) => setDraftName(e.target.value)}
+              onBlur={() => void saveName()}
+              onKeyDown={(e) => {
+                // Leaving the field saves. Enter that only confirms an IME suggestion doesn't count.
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur();
+              }}
               className="bg-transparent text-sm text-fg outline-none"
             />
             <input
