@@ -95,6 +95,24 @@ Four frames a second are looked at closely for faces, clothes and joints. Motion
 
 The `take_*` cases state what each check should say about each clip. `fixtures/make_take_clips.py` builds the clips from the real still at run time, so no video is committed. Those clips are flat and nobody moves in them: they show that the code does what it says, not that it works on real takes.
 
+## Labelling takes and the trial (`label.py`, `trial.py`)
+
+```sh
+npm run eval:label -- <take id>    # your verdict on each check, before seeing any score
+npm run eval:trial                 # compares the checks with your labels
+```
+
+Label first. `eval:take` and `eval:trial` note in the take's folder that its scores were shown, and a label made or changed after that is **not blind** and left out of the trial. The label is `label.json` in `.data/takes/<id>/`, which is gitignored: takes, faces and labels never go in this repo. Back it up yourself, because deleting a project deletes its takes and their labels.
+
+The trial sets limits on about one scene in four and counts results on the rest. A scene is one stage layout; if retakes of a scene have slightly different stages, give them the same `--scene <name>`, or one scene can end up on both sides. Identity, number of people and frozen frames keep the limits in `config.json`.
+
+Each check ends as:
+- **proven:** at least 93 good takes with 1 false alarm (59 with none), and 22 faulty with 1 miss (14 with none).
+- **not proven yet:** within 8 in 10 faults caught and 1 false alarm in 20 so far, but too few takes. It says how many more it needs.
+- **not working:** outside those rates.
+
+A "can't tell" on a faulty take counts as a miss, and on a good take it doesn't count towards the good ones.
+
 ## Golden set (`fixtures/`)
 
 | Case | Source | Expect |

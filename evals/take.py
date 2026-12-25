@@ -17,11 +17,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Quiets the model libraries, as run.sh does for the other evals.
+os.environ.setdefault("GLOG_minloglevel", "2")
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+
 EVALS = Path(__file__).resolve().parent
 ROOT = EVALS.parent
 sys.path.insert(0, str(EVALS))
 
-from director_eval import take_checks  # noqa: E402
+from director_eval import take_checks, take_trial  # noqa: E402
 from director_eval.models import ensure_models  # noqa: E402
 from director_eval.take_report import LABELS, cant_tell, report, to_text  # noqa: E402
 from director_eval.vision import Vision  # noqa: E402
@@ -62,24 +66,47 @@ def cast_photos(data: Path) -> dict[str, dict]:
     return out
 
 
+def take_folder(data: Path, take_id: str) -> Path | None:
+    folder = data / "takes" / take_id
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", take_id) or not (folder / "take.json").is_file():
+        return None
+    return folder
+
+
+def data_dir() -> Path:
+    return Path(os.environ.get("DIRECTOR_DATA_DIR", ROOT / ".data")).resolve()
+
+
+def check_takes(data: Path, folders: list[Path]) -> list[list[dict]]:
+    """Every check on each saved take."""
+    vis = None
+    out = []
+    for folder in folders:
+        take = json.loads((folder / "take.json").read_text())
+        if take.get("output") and (folder / take["output"]).is_file():
+            if vis is None:
+                cfg = json.loads((EVALS / "config.json").read_text())
+                vis = Vision(ensure_models(), cfg["detection"]["face_min_score"])
+            out.append(take_checks.evaluate(vis, cfg, folder / take["output"], stage_frames(folder, take), cast_photos(data)))
+        else:
+            why = "The take's video isn't saved on this computer." if take.get("output") else "This take has no saved video."
+            out.append([cant_tell(check, why) for check in LABELS])
+    if vis:
+        vis.close()
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(prog="npm run eval:take --")
     ap.add_argument("take", help="the take's folder name in .data/takes/")
     take_id = ap.parse_args().take
-    data = Path(os.environ.get("DIRECTOR_DATA_DIR", ROOT / ".data")).resolve()
-    folder = data / "takes" / take_id
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", take_id) or not (folder / "take.json").is_file():
+    data = data_dir()
+    folder = take_folder(data, take_id)
+    if folder is None:
         print(f"No take called {take_id} in {data / 'takes'}", file=sys.stderr)
         return 2
-    take = json.loads((folder / "take.json").read_text())
-    if take.get("output") and (folder / take["output"]).is_file():
-        cfg = json.loads((EVALS / "config.json").read_text())
-        vis = Vision(ensure_models(), cfg["detection"]["face_min_score"])
-        results = take_checks.evaluate(vis, cfg, folder / take["output"], stage_frames(folder, take), cast_photos(data))
-        vis.close()
-    else:
-        why = "The take's video isn't saved on this computer." if take.get("output") else "This take has no saved video."
-        results = [cant_tell(check, why) for check in LABELS]
+    results = check_takes(data, [folder])[0]
+    take_trial.mark_scored(folder)
     done = report(take_id, results)
     out = EVALS / ".out" / f"take-{take_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)

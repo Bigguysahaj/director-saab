@@ -15,7 +15,9 @@
     "eval": "sh evals/run.sh",
     "eval:setup": "python3 -m venv evals/.venv && evals/.venv/bin/pip install -r evals/requirements.txt",
     "eval:live": "evals/.venv/bin/python evals/live.py",
-    "eval:take": "evals/.venv/bin/python evals/take.py"
+    "eval:take": "evals/.venv/bin/python evals/take.py",
+    "eval:label": "evals/.venv/bin/python evals/label.py",
+    "eval:trial": "evals/.venv/bin/python evals/trial.py"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.8",
