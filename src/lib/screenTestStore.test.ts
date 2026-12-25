@@ -5,8 +5,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("aws4fetch", async () => ({ AwsClient: (await import("./testR2")).AwsClient }));
 
 import { listScreenTests, readScreenTestFile, saveScreenTest, toClientScreenTest } from "./screenTestStore";
+import { keysOf, mediaOnDisk, R2_PUBLIC, useR2 } from "./testR2";
 
 let root: string;
 const png = (t: string) => `data:image/png;base64,${Buffer.from(t).toString("base64")}`;
@@ -75,5 +77,18 @@ describe("screenTestStore history", () => {
     expect(await listScreenTests("default")).toEqual([entry]);
     expect(await listScreenTests("film-a")).toEqual([]);
     expect((await readScreenTestFile("default", "st-old.png")).toString()).toBe("old");
+  });
+});
+
+describe("screenTestStore with R2 set", () => {
+  it("a screen test image goes to R2", async () => {
+    useR2();
+    const saved = await saveScreenTest("film-a", png("shot"), 0.01, { prompt: "p", model: "m", inputs: { kind: "edit", cast: [], image: true } });
+    const [key] = keysOf("PUT");
+    expect(keysOf("PUT")).toHaveLength(1);
+    expect(key.startsWith("film-a/screen-test/")).toBe(true);
+    expect(saved.file).toBe(key);
+    expect(toClientScreenTest("film-a", saved).image).toBe(`${R2_PUBLIC}/${key}`);
+    expect(await mediaOnDisk(root)).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { contentType } from "@/lib/dataUrl";
-import { readMemberFile } from "@/lib/castStore";
+import { memberFileUrl, readMemberFile } from "@/lib/castStore";
 import { withProject } from "@/lib/projectStore";
 
 export async function GET(
@@ -15,6 +15,8 @@ export async function GET(
   }
 
   return withProject(req, async (projectId) => {
+    const url = await memberFileUrl(projectId, id, filename);
+    if (url) return NextResponse.redirect(url, 302);
     try {
       const buffer = await readMemberFile(projectId, id, filename);
       return new NextResponse(new Uint8Array(buffer), {

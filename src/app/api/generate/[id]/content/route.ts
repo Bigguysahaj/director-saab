@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { contentType } from "@/lib/dataUrl";
 import { fetchVideoContent } from "@/lib/openrouter";
-import { readTakeOutput } from "@/lib/takeLog";
+import { mediaStore } from "@/lib/mediaStore";
+import { readTakeOutput, recordTakeResult } from "@/lib/takeLog";
 
 export async function GET(
   req: Request,
@@ -16,6 +17,7 @@ export async function GET(
 
   // The take log saves a job's first video, which outlives the upstream link.
   const saved = index === 0 ? await readTakeOutput(id) : null;
+  if (saved && "url" in saved) return NextResponse.redirect(saved.url, 302);
   if (saved) {
     return new NextResponse(new Uint8Array(saved.video), {
       headers: {
@@ -27,6 +29,18 @@ export async function GET(
 
   try {
     const upstream = await fetchVideoContent(id, index);
+    // The copy to R2 normally runs after the last poll. If the server stopped
+    // before it finished, this is the next chance to make it.
+    if (index === 0 && mediaStore().r2) {
+      after(async () => {
+        try {
+          await recordTakeResult(id, { status: "completed" }, () => fetchVideoContent(id, 0));
+        } catch (err) {
+          // Takes from before logging existed have no record; that's fine.
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") console.error(`Couldn't save the video for take ${id}:`, err);
+        }
+      });
+    }
     return new NextResponse(upstream.body, {
       headers: {
         "Content-Type": upstream.headers.get("content-type") ?? "video/mp4",

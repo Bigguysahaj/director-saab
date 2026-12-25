@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { MediaConfigError, publishDataReferences } from "@/lib/mediaReference";
+import { mediaStore } from "@/lib/mediaStore";
 import { createVideoJob, isConfigured } from "@/lib/openrouter";
 import { resolveProjectId } from "@/lib/projectStore";
 import { logSubmittedTake } from "@/lib/takeLog";
@@ -26,8 +27,10 @@ export async function POST(req: Request) {
   // An unknown project still gets the take logged, just without one.
   const projectId = await resolveProjectId(project ?? null).catch(() => null);
   let job;
+  let sent;
   try {
-    job = await createVideoJob(await publishDataReferences(body, projectId));
+    sent = await publishDataReferences(body, projectId);
+    job = await createVideoJob(sent);
   } catch (err) {
     if (err instanceof MediaConfigError) {
       return NextResponse.json({ error: err.message }, { status: 500 });
@@ -40,8 +43,9 @@ export async function POST(req: Request) {
 
   // The job is already paid for, so a log failure mustn't fail the request.
   try {
-    // The original body, so the log keeps the media as files, not tunnel URLs.
-    await logSubmittedTake({ id: job.id, request: body, stage, project: projectId });
+    // On disk, the original body, so the log keeps the media as files, not
+    // tunnel URLs. R2 links last, so the log points at what was sent.
+    await logSubmittedTake({ id: job.id, request: mediaStore().r2 ? sent : body, stage, project: projectId });
   } catch (err) {
     console.error(`Couldn't log take ${job.id}:`, err);
   }

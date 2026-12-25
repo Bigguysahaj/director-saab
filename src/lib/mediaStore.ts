@@ -13,10 +13,23 @@ function validateProject(project: string): void {
   if (!PROJECT_RE.test(project)) throw new Error(`Invalid media project: ${project}`);
 }
 
+// Everything but take references lives one folder deeper, by what it belongs to:
+// <project>/cast/<memberId>/…, <project>/screen-test/…, <project>/takes/<jobId>/….
+const FOLDER_KEY_RE = /^(?:cast\/[\w-]+|screen-test|takes\/[\w-]+)\/[A-Za-z0-9][\w.-]*$/;
+
 function validateKey(key: string): void {
-  const [project, name, extra] = key.split("/");
+  const [project, ...rest] = key.split("/");
   validateProject(project);
-  if (!name || !MEDIA_FILE_RE.test(name) || extra !== undefined) throw new Error(`Invalid media key: ${key}`);
+  const name = rest.join("/");
+  if (!MEDIA_FILE_RE.test(name) && !FOLDER_KEY_RE.test(name)) throw new Error(`Invalid media key: ${key}`);
+}
+
+/**
+ * Records hold a bare filename for media on disk and an R2 key for media in
+ * R2. Only keys have a slash, so old records keep working once R2 is set.
+ */
+export function isR2Key(file: string): boolean {
+  return file.includes("/");
 }
 
 function httpsBase(value: string, message: string): string {
@@ -25,6 +38,11 @@ function httpsBase(value: string, message: string): string {
     if (new URL(base).protocol === "https:") return base;
   } catch {}
   throw new MediaConfigError(message);
+}
+
+/** The public link to an R2 key. */
+export function r2Url(key: string): string {
+  return `${httpsBase(process.env.R2_PUBLIC_BASE_URL ?? "", "R2_PUBLIC_BASE_URL must be a public https URL.")}/${key}`;
 }
 
 export function mediaDir(): string {
@@ -54,18 +72,43 @@ export function mediaStore() {
     return res;
   }
 
+  async function putR2(key: string, bytes: Buffer | Uint8Array, mime: string): Promise<void> {
+    // aws4fetch re-wraps the body as a stream, so without an explicit length the
+    // upload goes chunked and R2 rejects it (411 MissingContentLength).
+    await fetchR2("put", `${endpoint}/${key}`, {
+      method: "PUT", body: new Uint8Array(bytes),
+      headers: { "Content-Type": mime, "Content-Length": String(bytes.byteLength) },
+    });
+  }
+
+  function requireR2(): void {
+    if (!r2) throw new MediaConfigError("This file is in R2, but the R2_* variables aren't set.");
+  }
+
   const store = {
+    /** Whether media goes to R2 rather than local disk. */
+    r2,
+    /** Saves one file in R2 under its full key. Without R2, callers write to disk themselves. */
+    async putKey(key: string, bytes: Buffer | Uint8Array, mime: string): Promise<string> {
+      requireR2();
+      validateKey(key);
+      await putR2(key, bytes, mime);
+      return key;
+    },
+    async copy(from: string, to: string): Promise<void> {
+      requireR2();
+      validateKey(from);
+      validateKey(to);
+      await fetchR2("copy", `${endpoint}/${to}`, {
+        method: "PUT", headers: { "x-amz-copy-source": `/${process.env.R2_BUCKET}/${from}` },
+      });
+    },
     async put(project: string, name: string, bytes: Buffer | Uint8Array, mime: string): Promise<{ key: string; url: string }> {
       validateProject(project);
       if (!MEDIA_FILE_RE.test(name)) throw new Error(`Invalid media name: ${name}`);
       const key = `${project}/${name}`;
       if (r2) {
-        // aws4fetch re-wraps the body as a stream, so without an explicit length the
-        // upload goes chunked and R2 rejects it (411 MissingContentLength).
-        await fetchR2("put", `${endpoint}/${key}`, {
-          method: "PUT", body: new Uint8Array(bytes),
-          headers: { "Content-Type": mime, "Content-Length": String(bytes.byteLength) },
-        });
+        await putR2(key, bytes, mime);
         return { key, url: `${base}/${key}` };
       }
       const localBase = httpsBase(process.env.PUBLIC_MEDIA_BASE_URL ?? "",
