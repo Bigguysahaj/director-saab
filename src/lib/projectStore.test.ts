@@ -82,6 +82,28 @@ describe("projectStore", () => {
     expect(await readRoster(defaultId)).toEqual([]);
   });
 
+  it("does not replace an unreadable project list with a new Default", async () => {
+    const file = path.join(root, "projects", "projects.json");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "{");
+    await expect(listProjects()).rejects.toThrow(SyntaxError);
+    await expect(createProject("Film")).rejects.toThrow(SyntaxError);
+    expect(await readFile(file, "utf8")).toBe("{");
+  });
+
+  it("never moves the old cast folder over one Default already has", async () => {
+    const legacy = path.join(root, "cast", "roster.json");
+    const current = path.join(root, "projects", "default", "cast", "roster.json");
+    const roster = (id: string) => [{ id, name: id, photo: null, shots: {} }];
+    for (const [file, id] of [[legacy, "old"], [current, "kept"]]) {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(roster(id)));
+    }
+    await listProjects();
+    expect(await readRoster("default")).toEqual(roster("kept"));
+    expect(JSON.parse(await readFile(legacy, "utf8"))).toEqual(roster("old"));
+  });
+
   it("refuses ids that would escape the project folder", async () => {
     const { activeId } = await listProjects();
     await expect(readRoster("../cast")).rejects.toThrow(/invalid/i);

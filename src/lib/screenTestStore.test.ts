@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,6 +45,15 @@ describe("screenTestStore history", () => {
     expect(list[0].prompt).toBe("p");
     expect(list[1]).toMatchObject({ file: "latest.png", prompt: "", inputs: { kind: "stage" } });
     expect((await readScreenTestFile("default", "latest.png")).toString()).toBe("old");
+  });
+
+  it("does not replace an unreadable history when saving a new result", async () => {
+    const file = path.join(root, "screen-test", "history.json");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "{");
+    await expect(saveScreenTest("default", png("new"), 0.01, { prompt: "p", model: "m", inputs: { kind: "edit", cast: [], image: true } })).rejects.toThrow(SyntaxError);
+    await expect(listScreenTests("default")).rejects.toThrow(SyntaxError);
+    expect(await readFile(file, "utf8")).toBe("{");
   });
 
   it("lists only the active project's screen tests", async () => {

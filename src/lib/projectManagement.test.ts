@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
@@ -93,6 +93,9 @@ it('rejects invalid transfers without changing the source', async () => {
   await expect(cast.transferMember(source.id, member.id, target.id, 'move')).rejects.toThrow();
   expect(await cast.readRoster(source.id)).toHaveLength(1);
   expect(await cast.readRoster(target.id)).toEqual([]);
+  // The other images are still there, and no half-made copy is left behind.
+  expect((await cast.readMemberFile(source.id, member.id, 'sheet.png')).toString()).toBe('photo');
+  expect(await readdir(path.join(projects.projectDir(target.id), 'cast'))).toEqual([]);
 });
 
 it('delete also removes project take logs and videos stored outside its folder', async () => {
@@ -171,6 +174,15 @@ it("delete also removes the project's reference media", async () => {
   await projects.deleteProject(source.id);
   await expect(stat(mediaFile(source.id))).rejects.toThrow();
   expect(await readFile(mediaFile(target.id), 'utf8')).toBe('media');
+});
+it("deleting another project keeps the active one, and takes that aren't the deleted project's", async () => {
+  const { source, target } = await fixture();
+  await projects.setActiveProject(source.id);
+  const others = { 'similar-job': `${target.id}-2`, 'loose-job': null };
+  for (const [id, project] of Object.entries(others)) await logSubmittedTake({ id, project, request: { model: 'test', prompt: 'take' } });
+  await projects.deleteProject(target.id);
+  expect((await projects.listProjects()).activeId).toBe(source.id);
+  for (const id of Object.keys(others)) await stat(path.join(root, 'takes', id, 'take.json'));
 });
 it('a media delete failure keeps the project', async () => {
   const { source } = await fixture();
