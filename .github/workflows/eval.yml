@@ -1,18 +1,21 @@
 name: Eval
 on:
-  push:
-    branches: [main]
-    paths: [evals/**, package.json, .github/workflows/checks.yml, .github/workflows/eval.yml]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays, 03:17 UTC
   pull_request:
-    paths: [evals/**, package.json, .github/workflows/checks.yml, .github/workflows/eval.yml]
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+    types: [labeled]
 jobs:
   # Image-output evals (Screen Test blocking/identity, character-sheet
   # grid/identity) over the stored golden fixtures in evals/fixtures. CPU
   # only, no API calls. See evals/README.md.
   eval:
+    # On a PR, only adding the run-evals label starts a run.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-evals'
+    # On the job, not the workflow, so adding an unrelated label can't cancel a run.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

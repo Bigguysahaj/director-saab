@@ -2,6 +2,7 @@ import "server-only";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { dataRoot } from "./dataRoot";
+import { inTurn } from "./inTurn";
 import { writeJson } from "./writeJson";
 
 /**
@@ -50,23 +51,9 @@ async function readIndex(project: string | null): Promise<TakeIndex> {
   }
 }
 
-// The last change queued per index, so two submits at once take turns.
-const queue = new Map<string, Promise<unknown>>();
-
-function inTurn<T>(project: string | null, work: () => Promise<T>): Promise<T> {
-  const key = indexPath(project);
-  const turn = (queue.get(key) ?? Promise.resolve()).catch(() => {}).then(work);
-  queue.set(key, turn);
-  const done = () => {
-    if (queue.get(key) === turn) queue.delete(key);
-  };
-  turn.then(done, done);
-  return turn;
-}
-
 /** Adds the take to its project's index and returns its number: 1, 2, … */
 export async function reserveTakeNumber(project: string | null, id: string): Promise<number> {
-  return inTurn(project, async () => {
+  return inTurn(indexPath(project), async () => {
     const { last, ids } = await readIndex(project);
     await mkdir(path.dirname(indexPath(project)), { recursive: true });
     await writeJson(indexPath(project), { last: last + 1, ids: [...ids, id] });
@@ -76,7 +63,7 @@ export async function reserveTakeNumber(project: string | null, id: string): Pro
 
 /** Removes every take sent from the project, then its index. */
 export async function deleteProjectTakes(project: string): Promise<void> {
-  await inTurn(project, async () => {
+  await inTurn(indexPath(project), async () => {
     for (const id of (await readIndex(project)).ids) {
       await rm(path.join(takesRoot(), id), { recursive: true, force: true });
     }

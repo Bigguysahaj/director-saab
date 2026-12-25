@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 const store = vi.hoisted(() => ({ delete: vi.fn(), deleteAll: vi.fn() }));
-vi.mock("./mediaStore", () => ({ mediaStore: () => store }));
+vi.mock("./mediaStore", async (original) => ({ ...(await original<typeof import("./mediaStore")>()), mediaStore: () => store }));
 // Every path the store reads, so a test can check what it didn't read.
 const reads = vi.hoisted(() => [] as string[]);
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -122,6 +122,15 @@ describe("takeLog", () => {
     expect((await readFile(path.join(takeDir("job-done"), take.output!))).toString()).toBe("video-out");
   });
 
+  it("keeps a recorded cost when a later result omits one", async () => {
+    await logSubmittedTake({ id: "job-cost", request });
+    const fetchOutput = vi.fn(async () => new Response("video-out"));
+    await recordTakeResult("job-cost", { status: "completed", cost: 0.21 }, fetchOutput);
+    await recordTakeResult("job-cost", { status: "completed" }, fetchOutput);
+    expect(fetchOutput).toHaveBeenCalledTimes(1);
+    expect(await readTake("job-cost")).toMatchObject({ status: "completed", cost: 0.21, output: expect.stringMatching(/\.mp4$/) });
+  });
+
   it("downloads once when two completed polls arrive together", async () => {
     await logSubmittedTake({ id: "job-race", request });
     // Slow download, so both polls are past the "file exists?" check before it lands.
@@ -156,6 +165,20 @@ describe("takeLog", () => {
     expect((await readTake("job-retry")).output).toMatch(/\.mp4$/);
   });
 
+  it("records a zero cost over an earlier one", async () => {
+    await logSubmittedTake({ id: "job-free", request });
+    await recordTakeResult("job-free", { status: "in_progress", cost: 1.5 }, vi.fn());
+    await recordTakeResult("job-free", { status: "completed", cost: 0 }, async () => new Response("video-out"));
+    expect((await readTake("job-free")).cost).toBe(0);
+  });
+
+  it("clears the error when a take that looked failed completes", async () => {
+    await logSubmittedTake({ id: "job-recover", request });
+    await recordTakeResult("job-recover", { status: "failed", error: "timed out" }, vi.fn());
+    await recordTakeResult("job-recover", { status: "completed" }, async () => new Response("video-out"));
+    expect(await readTake("job-recover")).toMatchObject({ status: "completed", error: null, output: expect.stringMatching(/\.mp4$/) });
+  });
+
   it("records a failed take with its error and no output", async () => {
     await logSubmittedTake({ id: "job-fail", request });
     const fetchOutput = vi.fn();
@@ -179,6 +202,54 @@ describe("takeLog", () => {
 
   it("rejects ids that could escape the takes folder", async () => {
     await expect(logSubmittedTake({ id: "../evil", request })).rejects.toThrow();
+    await expect(logSubmittedTake({ id: "job/1", request })).rejects.toThrow(/invalid take id/i);
+    await expect(readTake("..")).rejects.toThrow(/invalid take id/i);
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("saves first and last frames, and keeps an https frame URL as-is", async () => {
+    const httpsFrame = "https://media.example.com/last.png";
+    await logSubmittedTake({
+      id: "job-frames",
+      request: {
+        model: "m",
+        prompt: "p",
+        frame_images: [
+          { type: "image_url", frame_type: "first_frame", image_url: { url: `data:image/png;base64,${b64("first")}` } },
+          { type: "image_url", frame_type: "last_frame", image_url: { url: httpsFrame } },
+        ],
+      },
+    });
+
+    const take = await readTake("job-frames");
+    expect(take.frameImages).toEqual([
+      { type: "image_url", frame_type: "first_frame", file: "first_frame.png" },
+      { type: "image_url", frame_type: "last_frame", file: httpsFrame },
+    ]);
+    expect((await readFile(path.join(takeDir("job-frames"), "first_frame.png"))).toString()).toBe("first");
+    expect(await readdir(takeDir("job-frames"))).not.toContain("last_frame.png");
+    expect(await readFile(path.join(takeDir("job-frames"), "take.json"), "utf-8")).not.toContain("base64");
+  });
+
+  it("refuses a frame type that would write outside the take folder", async () => {
+    const outside = path.join(root, "outside.png");
+    await expect(logSubmittedTake({
+      id: "job-escape",
+      request: {
+        model: "m",
+        prompt: "p",
+        frame_images: [{ type: "image_url", frame_type: "../../outside" as "first_frame", image_url: { url: `data:image/png;base64,${b64("x")}` } }],
+      },
+    })).rejects.toThrow(/frame type/i);
+    await expect(readFile(outside)).rejects.toThrow();
+    expect(await readdir(root)).not.toContain("outside.png");
+  });
+
+  it("numbers the next take when a sibling take.json cannot be read", async () => {
+    await mkdir(path.join(root, "takes", "broken"), { recursive: true });
+    await writeFile(path.join(root, "takes", "broken", "take.json"), "{");
+    await logSubmittedTake({ id: "job-next", request: { model: "m", prompt: "p" }, project: "gini" });
+    expect((await readTake("job-next")).takeNumber).toBe(1);
   });
 
   describe("video names", () => {
@@ -234,6 +305,20 @@ describe("takeLog", () => {
       const name = "gini-first-vid_take-02_20261009-1432.mp4";
       expect((await readTake("g2")).output).toBe(name);
       expect((await readFile(path.join(takeDir("g2"), name))).toString()).toBe("video-out");
+    });
+
+    it("names a take with no project untitled and numbers it apart from named projects", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 9, 9, 14, 32));
+      await logSubmittedTake({ id: "bare", request: { model: "m", prompt: "p" } });
+      await logSubmittedTake({ id: "named", request: { model: "m", prompt: "p" }, project: "gini" });
+      await logSubmittedTake({ id: "bare-2", request: { model: "m", prompt: "p" } });
+
+      expect((await readTake("bare")).takeNumber).toBe(1);
+      expect((await readTake("bare-2")).takeNumber).toBe(2);
+      expect((await readTake("named")).takeNumber).toBe(1);
+      await recordTakeResult("bare", { status: "completed" }, async () => new Response("video-out"));
+      expect((await readTake("bare")).output).toBe("untitled_take-01_20261009-1432.mp4");
     });
 
     it("keeps takes saved before naming working as output.mp4", async () => {

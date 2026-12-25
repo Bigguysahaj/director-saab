@@ -30,6 +30,35 @@ it("saves the current pose for a character and restores it after remount", async
   await user.click(screen.getByRole("button", { name: "Quiet listener ★" }));
   expect(apply).toHaveBeenCalledWith(pose);
 });
+it("keeps a saved pose after the live pose changes, and hides it from other cast", async () => {
+  const user = userEvent.setup();
+  const pose = resolvePose({ head: [0.2, 0.3, 0] });
+  const view = render(<PoseLibrary pose={pose} characterId="actor-a" onApply={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Pose name" }), "Quiet listener");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Save pose for" }), "character");
+  await user.click(screen.getByRole("button", { name: "Save current pose" }));
+  pose.head[0] = 1.5;
+  expect(loadLibrary(localStorage)[0].pose.head[0]).toBeCloseTo(0.2);
+
+  view.unmount();
+  const other = render(<PoseLibrary pose={resolvePose()} characterId="actor-b" onApply={vi.fn()} />);
+  await user.click(screen.getByRole("tab", { name: "My poses" }));
+  expect(screen.queryByRole("button", { name: "Quiet listener ★" })).toBeNull();
+  other.unmount();
+
+  const shared = resolvePose({ spine: [0.4, 0, 0] });
+  const sharedView = render(<PoseLibrary pose={shared} characterId="actor-b" onApply={vi.fn()} />);
+  await user.type(screen.getByRole("textbox", { name: "Pose name" }), "Shared stance");
+  await user.click(screen.getByRole("button", { name: "Save current pose" }));
+  expect(screen.getByRole("button", { name: "Shared stance" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Quiet listener ★" })).toBeNull();
+  sharedView.unmount();
+
+  render(<PoseLibrary pose={resolvePose()} characterId="actor-a" onApply={vi.fn()} />);
+  await user.click(screen.getByRole("tab", { name: "My poses" }));
+  expect(screen.getByRole("button", { name: "Quiet listener ★" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Shared stance" })).toBeTruthy();
+});
 it("filters, deletes, and persists a saved pose", async () => {
   const user = userEvent.setup(); render(<PoseLibrary pose={resolvePose()} onApply={vi.fn()} />);
   await user.type(screen.getByRole("textbox", { name: "Pose name" }), "My pose");

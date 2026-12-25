@@ -53,6 +53,26 @@ describe("POST /api/character-sheet", () => {
     expect(await res.json()).toMatchObject({ cost: 0.04, model });
   });
 
+  it("rejects a missing photo before calling a provider", async () => {
+    expect((await post({})).status).toBe(400);
+    expect((await post({ photo: "" })).status).toBe(400);
+    expect(generateOpenRouterImage).not.toHaveBeenCalled();
+  });
+
+  it("returns 502 when the provider sends back no image", async () => {
+    vi.mocked(generateOpenRouterImage).mockResolvedValue({ data: [] });
+    const res = await post({ photo });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "No image returned" });
+  });
+
+  it("reports a free call as 0 and an unpriced model as null", async () => {
+    vi.mocked(generateOpenRouterImage).mockResolvedValue({ ...image, usage: { cost: 0 } });
+    expect(await (await post({ photo })).json()).toMatchObject({ cost: 0 });
+    vi.mocked(generateOpenRouterImage).mockResolvedValue(image);
+    expect(await (await post({ photo, model: "some/unpriced" })).json()).toMatchObject({ cost: null });
+  });
+
   it("rejects an empty or non-string model", async () => {
     expect((await post({ photo, model: "" })).status).toBe(400);
     expect((await post({ photo, model: 42 })).status).toBe(400);

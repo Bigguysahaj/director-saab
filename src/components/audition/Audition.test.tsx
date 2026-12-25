@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CHARACTER_SHEET_SHOTS } from "@/lib/characterSheet";
 import { Audition } from "./Audition";
 
 const GEMINI = "google/gemini-3.1-flash-lite-image";
@@ -51,7 +52,7 @@ function setup(overrides: Partial<Member> = {}) {
 }
 
 beforeEach(() => { try { localStorage.clear(); } catch {} });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 async function picker() {
   await screen.findByRole("option", { name: /Seedream 5.0 Flash/ });
@@ -122,6 +123,72 @@ describe("Audition sheet errors", () => {
     sheetResponse = { body: { image: "data:image/png;base64,GRID", cost: 0.03 }, status: 200 };
     fireEvent.click(generate());
     await waitFor(() => expect(sheetBodies).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("Audition generated grid", () => {
+  /** Stands in for the browser decoding the grid, which jsdom can't do. */
+  function stubImage(event: "onload" | "onerror") {
+    vi.stubGlobal("Image", class {
+      width = 90;
+      height = 90;
+      onload?: () => void;
+      onerror?: () => void;
+      set src(_: string) { queueMicrotask(() => this[event]?.()); }
+    });
+  }
+
+  it("cuts the grid into shots row by row and splits the billed cost across them", async () => {
+    stubImage("onload");
+    let corner = "";
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      clearRect() {},
+      drawImage: (_: unknown, x: number, y: number, w: number, h: number) => { corner = `${x},${y},${w},${h}`; },
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockImplementation(() => `data:image/jpeg;base64,${corner}`);
+    setup();
+    sheetResponse = { body: { image: "data:image/png;base64,GRID", cost: 0.09, model: GEMINI }, status: 200 };
+    fireEvent.click(await screen.findByRole("button", { name: "Generate character sheet" }));
+
+    await waitFor(() => expect(patches).toHaveLength(1));
+    const shots = patches[0].shots as Record<string, { image: string; cost: number; model: string }>;
+    expect(Object.keys(shots)).toEqual(CHARACTER_SHEET_SHOTS.map((s) => s.id));
+    expect(Object.values(shots).map((s) => s.image.split("base64,")[1])).toEqual([
+      "0,0,30,30", "30,0,30,30", "60,0,30,30",
+      "0,30,30,30", "30,30,30,30", "60,30,30,30",
+      "0,60,30,30", "30,60,30,30", "60,60,30,30",
+    ]);
+    expect(Object.values(shots).reduce((sum, s) => sum + s.cost, 0)).toBeCloseTo(0.09);
+    expect(shots["angle-front"].model).toBe(GEMINI);
+  });
+
+  it("keeps the old shots and shows an error when the new grid can't be read", async () => {
+    stubImage("onerror");
+    setup({ shots: { "angle-front": { image: "/front.png", cost: 0.2 } } });
+    sheetResponse = { body: { image: "data:image/png;base64,GRID", cost: 0.09, model: GEMINI }, status: 200 };
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate sheet" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/grid image/);
+    expect(patches).toEqual([]);
+    expect(screen.getByRole("img", { name: "Front" }).getAttribute("src")).toBe("/front.png");
+  });
+});
+
+describe("Audition cast from other projects", () => {
+  it("still lists one project's cast when another's fails to load", async () => {
+    const bea = { id: "m2", name: "Bea", photo: "", shots: {}, stageColor: null, sheet: "", closeup: "", candidates: [] };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === "/api/projects") return Response.json({ projects: [{ id: "p1", name: "P1" }, { id: "p2", name: "Pilot" }, { id: "p3", name: "Broken" }], activeId: "p1" });
+      if (url === "/api/cast?project=p1") return Response.json([]);
+      if (url === "/api/cast?project=p2") return Response.json([bea]);
+      if (url === "/api/cast?project=p3") return Response.json({ error: "unreadable" }, { status: 500 });
+      return Response.json({ models: [], default: GEMINI });
+    });
+    render(<Audition />);
+    const row = await screen.findByTestId("available-cast");
+    expect(row.textContent).toContain("Bea");
+    expect(row.textContent).toContain("Pilot");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

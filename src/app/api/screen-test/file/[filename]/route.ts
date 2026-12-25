@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { contentType } from "@/lib/dataUrl";
 import { withProject } from "@/lib/projectStore";
-import { readScreenTestFile } from "@/lib/screenTestStore";
+import { readScreenTestFile, screenTestFileUrl } from "@/lib/screenTestStore";
 
 export async function GET(
   req: Request,
@@ -15,6 +15,8 @@ export async function GET(
   }
 
   return withProject(req, async (projectId) => {
+    const url = await screenTestFileUrl(projectId, filename);
+    if (url) return NextResponse.redirect(url, 302);
     try {
       const buffer = await readScreenTestFile(projectId, filename);
       return new NextResponse(new Uint8Array(buffer), {

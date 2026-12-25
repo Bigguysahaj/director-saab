@@ -28,6 +28,12 @@ describe("elevenlabs", () => {
     expect(Array.from(new Uint8Array(bytes))).toEqual([1, 2, 3]);
   });
 
+  it("encodes the voice id so it can't change which ElevenLabs endpoint is called", async () => {
+    fetchMock.mockResolvedValue(new Response(new Uint8Array([1])));
+    await textToSpeech("Hello", "../voices?x=1");
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.elevenlabs.io/v1/text-to-speech/..%2Fvoices%3Fx%3D1");
+  });
+
   it("lists voices as { id, name }", async () => {
     fetchMock.mockResolvedValue(Response.json({ voices: [{ voice_id: "a", name: "Rachel", category: "premade" }, { voice_id: "b", name: "Adam" }] }));
     expect(await listVoices()).toEqual([{ id: "a", name: "Rachel" }, { id: "b", name: "Adam" }]);
@@ -40,6 +46,13 @@ describe("elevenlabs", () => {
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toContain("Invalid API key");
     expect((err as Error).message).not.toContain("sk-test-key");
+  });
+
+  it("reads a plain-text error detail, and survives a failure that isn't JSON", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ detail: "quota exceeded" }, { status: 429 }));
+    await expect(textToSpeech("Hello", "voice-1")).rejects.toThrow("ElevenLabs text-to-speech failed (429): quota exceeded");
+    fetchMock.mockResolvedValueOnce(new Response("<html>bad gateway</html>", { status: 502 }));
+    await expect(textToSpeech("Hello", "voice-1")).rejects.toThrow("ElevenLabs text-to-speech failed (502)");
   });
 
   it("reports not configured without a key", async () => {

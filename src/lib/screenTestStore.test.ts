@@ -1,12 +1,14 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("aws4fetch", async () => ({ AwsClient: (await import("./testR2")).AwsClient }));
 
 import { listScreenTests, readScreenTestFile, saveScreenTest, toClientScreenTest } from "./screenTestStore";
+import { keysOf, mediaOnDisk, R2_PUBLIC, useR2 } from "./testR2";
 
 let root: string;
 const png = (t: string) => `data:image/png;base64,${Buffer.from(t).toString("base64")}`;
@@ -47,6 +49,15 @@ describe("screenTestStore history", () => {
     expect((await readScreenTestFile("default", "latest.png")).toString()).toBe("old");
   });
 
+  it("does not replace an unreadable history when saving a new result", async () => {
+    const file = path.join(root, "screen-test", "history.json");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "{");
+    await expect(saveScreenTest("default", png("new"), 0.01, { prompt: "p", model: "m", inputs: { kind: "edit", cast: [], image: true } })).rejects.toThrow(SyntaxError);
+    await expect(listScreenTests("default")).rejects.toThrow(SyntaxError);
+    expect(await readFile(file, "utf8")).toBe("{");
+  });
+
   it("lists only the active project's screen tests", async () => {
     const meta = { model: "m", inputs: { kind: "edit" as const, cast: [], image: true } };
     const a = await saveScreenTest("film-a", png("a"), 0.01, { ...meta, prompt: "for A" });
@@ -66,5 +77,18 @@ describe("screenTestStore history", () => {
     expect(await listScreenTests("default")).toEqual([entry]);
     expect(await listScreenTests("film-a")).toEqual([]);
     expect((await readScreenTestFile("default", "st-old.png")).toString()).toBe("old");
+  });
+});
+
+describe("screenTestStore with R2 set", () => {
+  it("a screen test image goes to R2", async () => {
+    useR2();
+    const saved = await saveScreenTest("film-a", png("shot"), 0.01, { prompt: "p", model: "m", inputs: { kind: "edit", cast: [], image: true } });
+    const [key] = keysOf("PUT");
+    expect(keysOf("PUT")).toHaveLength(1);
+    expect(key.startsWith("film-a/screen-test/")).toBe(true);
+    expect(saved.file).toBe(key);
+    expect(toClientScreenTest("film-a", saved).image).toBe(`${R2_PUBLIC}/${key}`);
+    expect(await mediaOnDisk(root)).toEqual([]);
   });
 });

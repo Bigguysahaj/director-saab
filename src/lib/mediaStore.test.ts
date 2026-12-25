@@ -59,6 +59,18 @@ describe("mediaStore local", () => {
     expect(await readFile(path.join(root, "media", KEY))).toEqual(bytes);
   });
 
+  it("refuses a project or file name that could write elsewhere", async () => {
+    const { mediaStore } = await import("./mediaStore");
+    const store = mediaStore();
+    for (const project of ["../projects", "Proj"]) {
+      await expect(store.put(project, NAME, bytes, "video/mp4"), project).rejects.toThrow(/invalid media project/i);
+    }
+    for (const name of ["../x.mp4", "notes.txt"]) {
+      await expect(store.put("proj", name, bytes, "video/mp4"), name).rejects.toThrow(/invalid media name/i);
+    }
+    expect(await readdir(root)).toEqual([]);
+  });
+
   it("list returns only what was put for a project", async () => {
     const { mediaStore } = await import("./mediaStore");
     const store = mediaStore();
@@ -123,6 +135,21 @@ describe("mediaStore R2", () => {
     expect(await readdir(root)).toEqual([]);
   });
 
+  it("fails, rather than returning a dead link, when R2 rejects the upload", async () => {
+    useR2();
+    fetchR2.mockResolvedValue(new Response("denied", { status: 403 }));
+    const { mediaStore } = await import("./mediaStore");
+    await expect(mediaStore().put("proj", NAME, bytes, "video/mp4")).rejects.toThrow(/R2 put failed \(403\)/);
+  });
+
+  it("refuses a public address that isn't https before uploading", async () => {
+    useR2();
+    vi.stubEnv("R2_PUBLIC_BASE_URL", "http://media.example.com");
+    const { mediaStore, MediaConfigError } = await import("./mediaStore");
+    await expect(async () => mediaStore().put("proj", NAME, bytes, "video/mp4")).rejects.toBeInstanceOf(MediaConfigError);
+    expect(fetchR2).not.toHaveBeenCalled();
+  });
+
   it("list maps ListObjectsV2 keys under the project prefix", async () => {
     useR2();
     fetchR2.mockImplementation(async () => listXml());
@@ -137,12 +164,46 @@ describe("mediaStore R2", () => {
     expect(request.searchParams.get("prefix")).toBe("proj/");
   });
 
+  it("list follows every page and skips keys that aren't this project's media", async () => {
+    useR2();
+    const pages = [
+      `<R><IsTruncated>true</IsTruncated><NextContinuationToken>tok&amp;lt;a&gt;&quot;b&apos;</NextContinuationToken>
+        <Key>${KEY}</Key><Key>other/${NAME}</Key><Key>proj/not-a-media.txt</Key></R>`,
+      `<R><IsTruncated>false</IsTruncated><Key>proj/${SECOND}</Key></R>`,
+    ];
+    fetchR2.mockImplementation(async () => new Response(pages.shift()));
+    const { mediaStore } = await import("./mediaStore");
+    expect(await mediaStore().list("proj")).toEqual([KEY, `proj/${SECOND}`]);
+    // Unescaping &amp; last keeps a token that contains "&lt;" intact.
+    const tokens = fetchR2.mock.calls.map(([url]) => new URL(url).searchParams.get("continuation-token"));
+    expect(tokens).toEqual([null, `tok&lt;a>"b'`]);
+  });
+
+  it("list fails when the next page can't be fetched, so a delete never misses files quietly", async () => {
+    useR2();
+    fetchR2.mockImplementation(async () => new Response(`<R><IsTruncated>true</IsTruncated><Key>${KEY}</Key></R>`));
+    const { mediaStore } = await import("./mediaStore");
+    await expect(mediaStore().deleteAll("proj")).rejects.toThrow(/continuation token/);
+    expect(fetchR2.mock.calls.map(([, method]) => method)).toEqual(["GET"]);
+  });
+
   it("delete sends DeleteObject for the key", async () => {
     useR2();
     const { mediaStore } = await import("./mediaStore");
     await mediaStore().delete(KEY);
     expect(fetchR2).toHaveBeenCalledTimes(1);
     expect(fetchR2.mock.calls[0].slice(0, 2)).toEqual([`${ENDPOINT}/${KEY}`, "DELETE"]);
+  });
+
+  it("stops when a delete is rejected and does not delete the remaining keys", async () => {
+    useR2();
+    fetchR2.mockImplementation(async (_url: string, method: string) => {
+      if (method === "GET") return listXml();
+      return new Response("denied", { status: 403 });
+    });
+    const { mediaStore } = await import("./mediaStore");
+    await expect(mediaStore().deleteAll("proj")).rejects.toThrow(/R2 delete failed \(403\)/);
+    expect(fetchR2.mock.calls.filter((call) => call[1] === "DELETE")).toHaveLength(1);
   });
 
   it("deleteAll deletes every listed key under the project prefix", async () => {

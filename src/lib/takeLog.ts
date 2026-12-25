@@ -2,6 +2,7 @@ import "server-only";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseDataUrl } from "./dataUrl";
+import { isR2Key, mediaStore, r2Url } from "./mediaStore";
 import { dataRoot, exists } from "./projectStore";
 import { reserveTakeNumber } from "./takeIndex";
 import { writeJson } from "./writeJson";
@@ -13,6 +14,8 @@ import type { GenerateRequest, GenerationStatus } from "./types";
  * the reference media and stage spec as real files, and the rendered video
  * (named by videoName below) once the job completes. These are the (spec, proxy clip, output, kept?) pairs any
  * later model work would train on, so they're kept even if Dailies is cleared.
+ * With R2 set, the video goes to R2 and the references are the R2 links that
+ * were sent to the model; only take.json and stage.json stay here.
  */
 
 type LoggedReference = { type: string; file: string };
@@ -37,7 +40,7 @@ export type LoggedTake = {
   status: GenerationStatus;
   cost: number | null;
   error: string | null;
-  output: string | null; // the video's filename once saved
+  output: string | null; // the video's filename, or its R2 key, once saved
   kept: boolean | null;
 };
 
@@ -98,6 +101,10 @@ export async function logSubmittedTake({
   }
   const frameImages: LoggedTake["frameImages"] = [];
   for (const frame of request.frame_images ?? []) {
+    // The type is a filename. Only the two known names may be written.
+    if (frame.frame_type !== "first_frame" && frame.frame_type !== "last_frame") {
+      throw new Error(`Invalid frame type: ${frame.frame_type}`);
+    }
     frameImages.push({ type: frame.type, frame_type: frame.frame_type, file: await saveMedia(dir, frame.frame_type, frame.image_url.url) });
   }
 
@@ -133,11 +140,13 @@ export async function readTake(id: string): Promise<LoggedTake> {
   return JSON.parse(await readFile(path.join(takeDir(id), "take.json"), "utf-8")) as LoggedTake;
 }
 
-/** The take's saved video, or null when there isn't one (or no such take). */
-export async function readTakeOutput(id: string): Promise<{ filename: string; video: Buffer } | null> {
+/** The take's saved video, as bytes from disk or a link to R2; null when there isn't one (or no such take). */
+export async function readTakeOutput(id: string): Promise<{ filename: string; video: Buffer } | { url: string } | null> {
   try {
     const { output } = await readTake(id);
-    return output ? { filename: output, video: await readFile(path.join(takeDir(id), output)) } : null;
+    if (!output) return null;
+    if (isR2Key(output)) return { url: r2Url(output) };
+    return { filename: output, video: await readFile(path.join(takeDir(id), output)) };
   } catch {
     return null;
   }
@@ -145,6 +154,12 @@ export async function readTakeOutput(id: string): Promise<{ filename: string; vi
 
 async function writeTake(take: LoggedTake): Promise<void> {
   await writeJson(path.join(takeDir(take.id), "take.json"), take);
+}
+
+/** Changes only the given fields of the record as it is now, so an update
+ * made while a video was copying (a keep mark, say) isn't written over. */
+async function updateTake(id: string, fields: Partial<LoggedTake>): Promise<void> {
+  await writeTake({ ...(await readTake(id)), ...fields });
 }
 
 // Output downloads in progress, by take id, so two "completed" polls that
@@ -173,28 +188,36 @@ export async function recordTakeResult(
   fetchOutput: () => Promise<Response>
 ): Promise<void> {
   const take = await readTake(id);
-  const name = take.output ?? videoName(take);
-  const outputPath = path.join(takeDir(id), name);
+  const store = mediaStore();
   let output = take.output;
-  if (result.status === "completed" && !(await exists(outputPath))) {
-    let saving = savingOutput.get(id);
-    if (!saving) {
-      saving = saveOutput(outputPath, fetchOutput).finally(() => savingOutput.delete(id));
-      savingOutput.set(id, saving);
+  if (result.status === "completed" && !(output && isR2Key(output))) {
+    const name = output ?? videoName(take);
+    const outputPath = path.join(takeDir(id), name);
+    if (!(await exists(outputPath))) {
+      // One key per take, so two server instances copying the same video write
+      // the same object. The map only saves this one a second download.
+      const key = `${take.project ?? "untitled"}/takes/${id}/${name}`;
+      let saving = savingOutput.get(id);
+      if (!saving) {
+        saving = (store.r2
+          ? fetchOutput().then(async (res) => { await store.putKey(key, Buffer.from(await res.arrayBuffer()), "video/mp4"); })
+          : saveOutput(outputPath, fetchOutput)
+        ).finally(() => savingOutput.delete(id));
+        savingOutput.set(id, saving);
+      }
+      await saving;
+      output = store.r2 ? key : name;
     }
-    await saving;
-    output = name;
   }
-  await writeTake({
-    ...take,
+  await updateTake(id, {
     status: result.status,
-    cost: result.cost ?? take.cost,
+    // Left alone when unknown: another poll may have saved it during the copy.
+    ...(result.cost !== undefined && { cost: result.cost }),
     error: result.error ?? null,
     output,
   });
 }
 
 export async function setKept(id: string, kept: boolean): Promise<void> {
-  const take = await readTake(id);
-  await writeTake({ ...take, kept });
+  await updateTake(id, { kept });
 }

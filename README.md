@@ -2,6 +2,8 @@
 
 A minimal, cinematic front end for AI video generation over [OpenRouter's video API](https://openrouter.ai/docs/guides/overview/multimodal/video-generation) — Seedance 2.5 first, but the model picker is driven live from OpenRouter's `/api/v1/videos/models` catalog, so anything else OpenRouter adds there (Veo, Hailuo, Wan, Grok Imagine, ...) shows up automatically.
 
+A film is a project. The cast, Dailies strip, take log, stage layout, and Screen Test history each belong to one. See [projects](docs/architecture/projects.md).
+
 ## Setup
 
 ```bash
@@ -27,6 +29,8 @@ R2_BUCKET=
 R2_PUBLIC_BASE_URL=
 ```
 
+With R2 set, every new media file goes there: take references, finished takes, cast images and screen tests. The browser loads them from their public link. Files already in `.data/` stay on disk and keep working.
+
 Use the bucket's public `https` URL (an `r2.dev` URL or a custom domain) for `R2_PUBLIC_BASE_URL`. Partial R2 configuration is an error. Restart `npm run dev` after changing environment variables.
 
 For local disk storage instead, leave all R2 variables empty. References are stored under `.data/media/<project>/`; expose the dev server with ngrok:
@@ -48,7 +52,7 @@ The browser still sends `data:` URLs through `/api/generate`, and the server upl
 - `src/app/api/generate` — submits a job (`POST /api/v1/videos`), first swapping `data:` references for public R2 or local storage links.
 - `src/app/api/media/[project]/[filename]` — serves those stored references to OpenRouter.
 - `src/app/api/generate/[id]` — polls job status.
-- `src/app/api/generate/[id]/content` — streams the finished video back through the server, since OpenRouter's content endpoint needs the same `Authorization` header as the rest of the API (it can't be linked to directly from the browser).
+- `src/app/api/generate/[id]/content` — redirects to the finished video in R2, or serves it from disk. Until a copy is saved it streams from OpenRouter, since OpenRouter's content endpoint needs the same `Authorization` header as the rest of the API (it can't be linked to directly from the browser).
 - `src/components/Studio.tsx` — the page: prompt, model/duration/resolution/aspect-ratio controls, the viewer, and the "Dailies" history strip (persisted to `localStorage`, per-browser).
 
 ## Notes
@@ -85,3 +89,7 @@ text/voice control design. Those AI and animation features are not implemented.
 
 Paused work: [pose library handoff, 2026-09-25](docs/handoffs/2026-09-25-pose-library.md)
 records implementation status and the remaining browser verification.
+
+Blocking, the `director-stage-scene/v1` file, camera moves, and clip capture
+are in [stage architecture](docs/architecture/stage.md). The worked scene is
+[`docs/scenes/purse-hook.json`](docs/scenes/purse-hook.json).

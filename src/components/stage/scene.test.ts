@@ -26,8 +26,42 @@ describe("parseScene", () => {
     }
   });
 
+  it("rejects an empty layout, missing ids and positions that aren't real numbers", () => {
+    for (const empty of [[], null, { objects: [] }]) expect(() => parseScene(empty)).toThrow(/no objects/);
+    for (const bad of [null, { ...camera, id: "1" }, { ...camera, id: undefined }]) expect(() => parseScene([bad])).toThrow(/id/);
+    for (const position of [[NaN, 0, 0], [Infinity, 0, 0], [0, 0, "1"]]) expect(() => parseScene([{ ...camera, position }])).toThrow(/position/);
+    expect(() => parseScene([{ ...camera, keyframes: [{ time: 1, position: [0, 0, 0], rotation: [0, 0, 0], pose: [] }] }])).toThrow(/pose/);
+  });
+
+  it("keeps id 0, a switched-off fan, and times at both ends of the timeline", () => {
+    const key = { time: 8, position: [0, 0, 0], rotation: [0, 0, 0] };
+    const objects = [{ ...camera, id: 0, keyframes: [key] }, { ...wind, strength: 0, at: 0 }, { ...wind, id: 3, at: 8 }];
+    expect(parseScene(objects)).toEqual(objects);
+  });
+
   it("loads the purse-hook shot", () => {
     expect(parseScene(purseHook).some((o) => o.kind === "camera" && o.keyframes?.length)).toBe(true);
+  });
+
+  it("keeps a second wind and a key at 0s, and does not invent missing fan fields", () => {
+    const bare = { id: 3, kind: "wind", position: [0, 0, 0], rotation: [0, 0, 0] };
+    const keyed = {
+      ...camera,
+      id: 4,
+      kind: "box",
+      keyframes: [{ time: 0, position: [0, 0, 0], rotation: [0, 0, 0] }],
+    };
+    const objects = parseScene([camera, wind, bare, keyed]);
+    expect(objects.filter((o) => o.kind === "wind")).toHaveLength(2);
+    expect(objects[2]).toEqual(bare);
+    expect(objects[3].keyframes).toEqual(keyed.keyframes);
+  });
+
+  it("rejects a negative key time, a non-finite rotation, and a non-finite pose joint", () => {
+    const key = (patch: object) => [{ ...camera, id: 4, kind: "box", keyframes: [{ time: 0, position: [0, 0, 0], rotation: [0, 0, 0], ...patch }] }];
+    expect(() => parseScene(key({ time: -0.001 }))).toThrow(/keyframe/);
+    expect(() => parseScene(key({ rotation: [0, Number.NaN, 0] }))).toThrow(/keyframe/);
+    expect(() => parseScene(key({ pose: { head: [Number.POSITIVE_INFINITY, 0, 0] } }))).toThrow(/joint/);
   });
 });
 
