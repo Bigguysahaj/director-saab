@@ -156,6 +156,20 @@ describe("takeLog", () => {
     expect((await readTake("job-retry")).output).toMatch(/\.mp4$/);
   });
 
+  it("records a zero cost over an earlier one", async () => {
+    await logSubmittedTake({ id: "job-free", request });
+    await recordTakeResult("job-free", { status: "in_progress", cost: 1.5 }, vi.fn());
+    await recordTakeResult("job-free", { status: "completed", cost: 0 }, async () => new Response("video-out"));
+    expect((await readTake("job-free")).cost).toBe(0);
+  });
+
+  it("clears the error when a take that looked failed completes", async () => {
+    await logSubmittedTake({ id: "job-recover", request });
+    await recordTakeResult("job-recover", { status: "failed", error: "timed out" }, vi.fn());
+    await recordTakeResult("job-recover", { status: "completed" }, async () => new Response("video-out"));
+    expect(await readTake("job-recover")).toMatchObject({ status: "completed", error: null, output: expect.stringMatching(/\.mp4$/) });
+  });
+
   it("records a failed take with its error and no output", async () => {
     await logSubmittedTake({ id: "job-fail", request });
     const fetchOutput = vi.fn();
@@ -179,6 +193,9 @@ describe("takeLog", () => {
 
   it("rejects ids that could escape the takes folder", async () => {
     await expect(logSubmittedTake({ id: "../evil", request })).rejects.toThrow();
+    await expect(logSubmittedTake({ id: "job/1", request })).rejects.toThrow(/invalid take id/i);
+    await expect(readTake("..")).rejects.toThrow(/invalid take id/i);
+    expect(await readdir(root)).toEqual([]);
   });
 
   describe("video names", () => {

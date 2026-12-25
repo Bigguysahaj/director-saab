@@ -55,4 +55,19 @@ describe("/api/cast?project=", () => {
     expect((await getCast(new Request("http://x/api/cast?project=nope"))).status).toBe(404);
     expect((await postCast(json("http://x/api/cast?project=nope", { name: "X" }))).status).toBe(404);
   });
+
+  it("rejects a cast member with no name and adds nobody", async () => {
+    for (const body of [{}, { name: "" }]) expect((await postCast(json("http://x/api/cast", body))).status).toBe(400);
+    expect(await (await getCast(new Request("http://x/api/cast"))).json()).toEqual([]);
+  });
+
+  it("uses the active project only when none is named, not for a blank or wrong one", async () => {
+    await postProject(json("http://x/api/projects", { name: "Film" }));
+    await postCast(json("http://x/api/cast", { name: "Gini" }));
+    const film = await (await getCast(new Request("http://x/api/cast?project=film"))).json();
+    expect(film.map((m: { name: string }) => m.name)).toEqual(["Gini"]);
+    for (const project of ["", "Film"]) {
+      expect((await postCast(json(`http://x/api/cast?project=${project}`, { name: "X" }))).status, project).toBe(404);
+    }
+  });
 });

@@ -44,6 +44,20 @@ describe("GET /api/media/[project]/[filename]", () => {
     expect(Buffer.from(await res.arrayBuffer()).equals(bytes)).toBe(true);
   });
 
+  it("serves a file only under its own project", async () => {
+    const out = await publishDataReferences(
+      { model: "m", prompt: "p", input_references: [{ type: "image_url", image_url: { url: "data:image/png;base64,YQ==" } }] },
+      "proj-a",
+    );
+    const ref = out.input_references![0];
+    const filename = ref.type === "image_url" ? ref.image_url.url.split("/").pop()! : "";
+    const status = async (project: string) =>
+      (await GET(new Request("http://localhost/api/media/x"), { params: Promise.resolve({ project, filename }) })).status;
+    expect(await status("proj-a")).toBe(200);
+    expect(await status("proj-b")).toBe(404);
+    for (const project of ["..", "../media/proj-a", "Proj-A"]) expect(await status(project), project).toBe(400);
+  });
+
   it("rejects path traversal", async () => {
     expect((await get("..%2Fprojects.json")).status).toBe(400);
   });
