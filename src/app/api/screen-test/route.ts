@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { imageProvider } from "@/lib/imageProvider";
+import { withProject } from "@/lib/projectStore";
 import { buildScenePrompt, buildScreenTestPrompt } from "@/lib/screenTest";
 import { DEFAULT_IMAGE_MODEL_ID, IMAGE_PRICE_PER_CALL } from "@/lib/imageModels";
 import { listScreenTests, saveScreenTest, toClientScreenTest } from "@/lib/screenTestStore";
 
-/** Screen Test history, newest first. */
-export async function GET() {
-  return NextResponse.json((await listScreenTests()).map(toClientScreenTest));
+/** The project's Screen Test history, newest first. */
+export async function GET(req: Request) {
+  return withProject(req, async (projectId) =>
+    NextResponse.json((await listScreenTests(projectId)).map((e) => toClientScreenTest(projectId, e)))
+  );
 }
 
 type CastIn = { name?: unknown; colorLabel?: unknown; images?: unknown };
@@ -22,6 +25,12 @@ const bad = (error: string) => NextResponse.json({ error }, { status: 400 });
  * The client checks the model's reference cap; the server has no live catalog.
  */
 export async function POST(req: Request) {
+  // Resolved first, so an unknown project never costs a paid image and a
+  // switch mid-generation doesn't move the result.
+  return withProject(req, (projectId) => runScreenTest(req, projectId));
+}
+
+async function runScreenTest(req: Request, projectId: string): Promise<Response> {
   const body = (await req.json()) as {
     prompt?: unknown;
     image?: unknown; // data URL
@@ -70,11 +79,12 @@ export async function POST(req: Request) {
     if (!out) throw new Error("No image returned");
 
     const saved = await saveScreenTest(
+      projectId,
       `data:${out.media_type};base64,${out.b64_json}`,
       result.usage?.cost ?? IMAGE_PRICE_PER_CALL[model] ?? null,
       { prompt, model, inputs: { kind, cast: cast.map((c) => c.name), image: !!scene } }
     );
-    return NextResponse.json(toClientScreenTest(saved));
+    return NextResponse.json(toClientScreenTest(projectId, saved));
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Image generation failed" },

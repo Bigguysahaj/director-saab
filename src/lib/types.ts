@@ -1,3 +1,5 @@
+export type TokenRates = { token_rate?: number; video_input_token_rate?: number };
+
 export type VideoModel = {
   id: string;
   label: string;
@@ -18,6 +20,8 @@ export type VideoModel = {
   // and the one that applies once a video reference is attached.
   token_rate?: number;
   video_input_token_rate?: number;
+  // Rates for resolutions priced apart from the base, by lowercase name ("1080p", "4k").
+  tier_token_rates?: Record<string, TokenRates>;
 };
 
 export type GenerationStatus =

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { StageScene } from "@/components/stage/StageScene";
+import { StageSceneClient } from "@/components/stage/StageSceneClient";
 
 export default function StagePage() {
   return (
@@ -10,7 +10,7 @@ export default function StagePage() {
       >
         ← Director
       </Link>
-      <StageScene />
+      <StageSceneClient />
     </div>
   );
 }

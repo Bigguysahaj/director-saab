@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { MAX_SNAPSHOTS, saveStageSnapshot, stageSpecForClip } from "./stageSnapshots";
+import { MAX_SNAPSHOTS, saveStageSnapshot, stageLayoutKey, stageSpecForClip } from "./stageSnapshots";
 
 const LAYOUT_KEY = "director-stage-layout-v3";
 const layout = (x: number) => [{ id: 1, kind: "box", position: [x, 0, 0], rotation: [0, 0, 0] }];
@@ -32,6 +32,12 @@ describe("stage snapshots", () => {
     const spec = stageSpecForClip(localStorage, "stage-clip-1700.mp4");
     expect(spec.stage?.objects).toEqual(layout(1));
     expect(spec.warning).toBe("Stage changed since this take was recorded.");
+  });
+
+  it("layout key is per project, default keeps the old key", () => {
+    expect(stageLayoutKey("default")).toBe(LAYOUT_KEY);
+    expect(stageLayoutKey("film-a")).not.toBe(LAYOUT_KEY);
+    expect(stageLayoutKey("film-a")).not.toBe(stageLayoutKey("film-b"));
   });
 
   it("finds the spec for a clip with a suffix after the timestamp", () => {

@@ -52,6 +52,30 @@ test("Send take previews the cost and only calls /api/generate after Confirm", a
   expect(errors).toEqual([]);
 });
 
+test("a take still running after reload shows up and finishes", async ({ page }) => {
+  let status = "in_progress";
+  await page.route(
+    (url) => url.pathname === "/api/generate",
+    (route) => route.fulfill({ status: 202, json: { id: "job-reload", polling_url: "", status: "pending" } })
+  );
+  await page.route("**/api/generate/job-reload**", (route) => route.fulfill({ json: { id: "job-reload", status } }));
+
+  await page.goto("/");
+  await page.getByText("Send a stage take", { exact: true }).click();
+  await page.getByLabel("Take video").setInputFiles(TAKE);
+  await page.getByLabel("Reference images").setInputFiles({ name: "character.png", mimeType: "image/png", buffer: PNG_1PX });
+  await page.getByLabel("Take prompt").fill("Asha crosses the room");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm & generate", exact: true }).click();
+  const take = page.getByRole("button", { name: /Asha crosses the room/ });
+  await expect(take).toContainText("pending");
+
+  await page.reload();
+  await expect(take).toContainText("pending");
+  status = "completed";
+  await expect(take).toContainText("completed", { timeout: 20_000 });
+});
+
 test("9:16 lock makes Capture photo a 9:16 PNG", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));

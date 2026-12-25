@@ -10,10 +10,12 @@ import { blobToDataUrl, createMember, deleteMember, updateMember, type CastMembe
  */
 export function AddFromSheetForm({
   onAdded,
+  projectId,
   onCancel,
   className = "",
 }: {
   onAdded: (member: CastMember) => void;
+  projectId?: string; // the active project when left out
   onCancel: () => void;
   className?: string;
 }) {
@@ -27,9 +29,9 @@ export function AddFromSheetForm({
     setSaving(true);
     setError(null);
     try {
-      const member = await createMember(name.trim());
+      const member = await createMember(name.trim(), projectId);
       // Don't leave a sheetless member behind if the upload fails.
-      const saved = await updateMember(member.id, { sheet, closeup: closeup || undefined }).catch((err) => {
+      const saved = await updateMember(member.id, { sheet, closeup: closeup || undefined }, projectId).catch((err) => {
         deleteMember(member.id).catch(() => {});
         throw err;
       });
