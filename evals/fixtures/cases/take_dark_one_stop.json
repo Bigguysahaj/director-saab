@@ -1,0 +1,49 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "A full stop darker: the dress must not get the blame.",
+  "clips": [
+    {
+      "name": "1 stop darker, pan",
+      "move": "pan",
+      "damage": {
+        "darker_stops": 1
+      },
+      "expect": {
+        "grade": "fail",
+        "wardrobe": [
+          "pass",
+          "can't tell"
+        ]
+      }
+    },
+    {
+      "name": "1 stop darker, push",
+      "move": "push",
+      "damage": {
+        "darker_stops": 1
+      },
+      "expect": {
+        "grade": "fail",
+        "wardrobe": [
+          "pass",
+          "can't tell"
+        ]
+      }
+    },
+    {
+      "name": "1 stop darker, both",
+      "move": "both",
+      "damage": {
+        "darker_stops": 1
+      },
+      "expect": {
+        "grade": "fail",
+        "wardrobe": [
+          "pass",
+          "can't tell"
+        ]
+      }
+    }
+  ]
+}

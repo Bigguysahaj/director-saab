@@ -1,0 +1,30 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "The right people, then the same clip with Cast 2's photo swapped for Cast 1's.",
+  "clips": [
+    {
+      "name": "right people",
+      "move": "pan",
+      "expect": {
+        "identity": "pass"
+      }
+    },
+    {
+      "name": "wrong photo for Cast 2",
+      "move": "pan",
+      "photos": {
+        "cast-2": "../images/cast1_ref.jpg"
+      },
+      "expect": {
+        "identity": "fail"
+      },
+      "expect_who": {
+        "identity": "Cast 2"
+      },
+      "expect_lowest": {
+        "identity": true
+      }
+    }
+  ]
+}

@@ -10,4 +10,5 @@ if ! "$PY" -c "import mediapipe, cv2" 2>/dev/null; then
   exit 2
 fi
 export GLOG_minloglevel=2 TF_CPP_MIN_LOG_LEVEL=3
+"$PY" -m unittest discover -q -s "$DIR/tests" || exit 1
 exec "$PY" "$DIR/run.py" "$@"

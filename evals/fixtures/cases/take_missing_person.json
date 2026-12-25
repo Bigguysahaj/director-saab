@@ -1,0 +1,23 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "Cast 2 is painted out from the middle of the clip on.",
+  "clips": [
+    {
+      "name": "Cast 2 vanishes",
+      "move": "pan",
+      "damage": {
+        "cast_2_gone_from": 24
+      },
+      "expect": {
+        "people": "fail"
+      },
+      "expect_worst_frame": {
+        "people": [
+          24,
+          47
+        ]
+      }
+    }
+  ]
+}

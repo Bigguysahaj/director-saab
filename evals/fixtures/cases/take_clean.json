@@ -1,0 +1,103 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "Undamaged clips: every check passes.",
+  "clips": [
+    {
+      "name": "pan, light compression",
+      "move": "pan",
+      "compression": "light",
+      "expect": {
+        "camera_amount": "pass",
+        "camera_late": "pass",
+        "camera_shake": "pass",
+        "grade": "pass",
+        "wardrobe": "pass",
+        "identity": "pass",
+        "people": "pass",
+        "marks": "pass",
+        "frozen": "pass"
+      }
+    },
+    {
+      "name": "pan, heavy compression",
+      "move": "pan",
+      "compression": "heavy",
+      "expect": {
+        "camera_amount": "pass",
+        "camera_late": "pass",
+        "camera_shake": "pass",
+        "grade": "pass",
+        "wardrobe": "pass",
+        "identity": "pass",
+        "people": "pass",
+        "marks": "pass",
+        "frozen": "pass"
+      }
+    },
+    {
+      "name": "push, light compression",
+      "move": "push",
+      "compression": "light",
+      "expect": {
+        "camera_amount": "pass",
+        "camera_late": "pass",
+        "camera_shake": "pass",
+        "grade": "pass",
+        "wardrobe": "pass",
+        "identity": "pass",
+        "people": "pass",
+        "marks": "pass",
+        "frozen": "pass"
+      }
+    },
+    {
+      "name": "push, heavy compression",
+      "move": "push",
+      "compression": "heavy",
+      "expect": {
+        "camera_amount": "pass",
+        "camera_late": "pass",
+        "camera_shake": "pass",
+        "grade": "pass",
+        "wardrobe": "pass",
+        "identity": "pass",
+        "people": "pass",
+        "marks": "pass",
+        "frozen": "pass"
+      }
+    },
+    {
+      "name": "both, light compression",
+      "move": "both",
+      "compression": "light",
+      "expect": {
+        "camera_amount": "pass",
+        "camera_late": "pass",
+        "camera_shake": "pass",
+        "grade": "pass",
+        "wardrobe": "pass",
+        "identity": "pass",
+        "people": "pass",
+        "marks": "pass",
+        "frozen": "pass"
+      }
+    },
+    {
+      "name": "both, heavy compression",
+      "move": "both",
+      "compression": "heavy",
+      "expect": {
+        "camera_amount": "pass",
+        "camera_late": "pass",
+        "camera_shake": "pass",
+        "grade": "pass",
+        "wardrobe": "pass",
+        "identity": "pass",
+        "people": "pass",
+        "marks": "pass",
+        "frozen": "pass"
+      }
+    }
+  ]
+}

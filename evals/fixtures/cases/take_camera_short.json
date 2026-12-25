@@ -1,0 +1,43 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "The clip makes 60% of the planned move.",
+  "clips": [
+    {
+      "name": "60% of the pan",
+      "move": "pan",
+      "damage": {
+        "move_amount": 0.6
+      },
+      "expect": {
+        "camera_amount": "fail",
+        "camera_late": "pass",
+        "camera_shake": "pass"
+      },
+      "expect_value": {
+        "camera_amount": [
+          55,
+          65
+        ]
+      }
+    },
+    {
+      "name": "60% of the push",
+      "move": "push",
+      "damage": {
+        "move_amount": 0.6
+      },
+      "expect": {
+        "camera_amount": "fail",
+        "camera_late": "pass",
+        "camera_shake": "pass"
+      },
+      "expect_value": {
+        "camera_amount": [
+          55,
+          65
+        ]
+      }
+    }
+  ]
+}

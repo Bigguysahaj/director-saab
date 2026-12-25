@@ -1,0 +1,22 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "No move is planned and none happens.",
+  "clips": [
+    {
+      "name": "planned still",
+      "move": "still",
+      "expect": {
+        "camera_amount": "pass",
+        "camera_late": [
+          "pass",
+          "can't tell"
+        ],
+        "camera_shake": "pass",
+        "grade": "pass",
+        "wardrobe": "pass",
+        "identity": "pass"
+      }
+    }
+  ]
+}
