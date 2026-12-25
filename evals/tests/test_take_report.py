@@ -28,8 +28,8 @@ class TakeReport(unittest.TestCase):
                 self.assertIsNotNone(check[key])
         self.assertEqual(data["checks"][2]["reason"], "No clothes in view.")
 
-        # Nothing beside the take and its checks, so nowhere for a verdict to be.
-        self.assertEqual(set(data), {"take", "checks"})
+        # Nothing beside the take, its checks and the notes, so nowhere for a verdict to be.
+        self.assertEqual(set(data), {"take", "checks", "notes"})
         lines = [line for line in text.splitlines() if line.strip()]
         self.assertEqual(sum(bool(re.search(r"\b(PASS|FAIL|CAN'T TELL)\b", line)) for line in lines), 3)
         for shown in ("0.8", "3.0", "12", "8", "20", "No clothes in view."):

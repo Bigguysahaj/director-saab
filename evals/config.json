@@ -36,5 +36,29 @@
     "max_faces_per_cell": 1,
     "identity_min_cosine": 0.363,
     "min_identity_cells": 5
+  },
+
+  "take": {
+    "_comment": "Set on clips made by damaging one still. Not proven on real takes. See evals/README.md.",
+    "samples_per_second": 4,
+    "length_max_difference_seconds": 0.25,
+    "aspect_max_difference": 0.03,
+    "camera_min_move": 0.02,
+    "camera_min_travel": 0.05,
+    "camera_happened_min_percent": 50,
+    "camera_amount_max_error_percent": 10,
+    "camera_max_stray_percent": 25,
+    "camera_still_max_drift_percent": 1.0,
+    "camera_max_late_frames": 2,
+    "camera_max_shake_percent": 0.07,
+    "grade_max_change": 1.5,
+    "wardrobe_max_change": 1.2,
+    "identity_min_cosine": 0.363,
+    "identity_min_face_px": 24,
+    "people_min_body_px": 120,
+    "marks_max_off_percent": 8,
+    "frozen_max_change": 0.3,
+    "frozen_max_redraw": 3.0,
+    "frozen_max_frames": 3
   }
 }
