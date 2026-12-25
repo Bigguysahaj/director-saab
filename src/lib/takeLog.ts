@@ -1,8 +1,9 @@
 import "server-only";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseDataUrl } from "./dataUrl";
 import { dataRoot, exists } from "./projectStore";
+import { reserveTakeNumber } from "./takeIndex";
 import { writeJson } from "./writeJson";
 import type { GenerateRequest, GenerationStatus } from "./types";
 
@@ -51,21 +52,6 @@ function takeDir(id: string): string {
   return path.join(takesRoot(), id);
 }
 
-async function nextTakeNumber(project: string | null): Promise<number> {
-  let ids: string[] = [];
-  try {
-    ids = await readdir(takesRoot());
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
-  let max = 0;
-  for (const id of ids) {
-    const take = await readTake(id).catch(() => null);
-    if (take && take.project === project) max = Math.max(max, take.takeNumber ?? 0);
-  }
-  return max + 1;
-}
-
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /**
@@ -112,6 +98,10 @@ export async function logSubmittedTake({
   }
   const frameImages: LoggedTake["frameImages"] = [];
   for (const frame of request.frame_images ?? []) {
+    // The type is a filename. Only the two known names may be written.
+    if (frame.frame_type !== "first_frame" && frame.frame_type !== "last_frame") {
+      throw new Error(`Invalid frame type: ${frame.frame_type}`);
+    }
     frameImages.push({ type: frame.type, frame_type: frame.frame_type, file: await saveMedia(dir, frame.frame_type, frame.image_url.url) });
   }
 
@@ -120,7 +110,7 @@ export async function logSubmittedTake({
   const take: LoggedTake = {
     id,
     project,
-    takeNumber: await nextTakeNumber(project),
+    takeNumber: await reserveTakeNumber(project, id),
     createdAt: Date.now(),
     model: request.model,
     prompt: request.prompt,
@@ -145,6 +135,16 @@ export async function logSubmittedTake({
 
 export async function readTake(id: string): Promise<LoggedTake> {
   return JSON.parse(await readFile(path.join(takeDir(id), "take.json"), "utf-8")) as LoggedTake;
+}
+
+/** The take's saved video, or null when there isn't one (or no such take). */
+export async function readTakeOutput(id: string): Promise<{ filename: string; video: Buffer } | null> {
+  try {
+    const { output } = await readTake(id);
+    return output ? { filename: output, video: await readFile(path.join(takeDir(id), output)) } : null;
+  } catch {
+    return null;
+  }
 }
 
 async function writeTake(take: LoggedTake): Promise<void> {

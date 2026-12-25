@@ -43,3 +43,12 @@ export function parseScene(data: unknown): SceneObject[] {
     o.keyframes ? { ...o, keyframes: o.keyframes.map((k: { pose?: Partial<MannequinPose> }) => (k.pose ? { ...k, pose: resolvePose(k.pose) } : k)) } : o
   ) as SceneObject[];
 }
+
+/** Drops the object with `id`. The camera is never removed — the view,
+ * capture/record and camera moves all depend on it — so that and unknown
+ * ids return `objects` unchanged. */
+export function removeObject(objects: SceneObject[], id: number): SceneObject[] {
+  const target = objects.find((o) => o.id === id);
+  if (!target || target.kind === "camera") return objects;
+  return objects.filter((o) => o.id !== id);
+}

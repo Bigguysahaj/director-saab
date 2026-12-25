@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, PerspectiveCamera, ContactShadows, TransformControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
@@ -13,71 +13,45 @@ import {
   type SceneObject,
   type Vec3,
 } from "./types";
-import { deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
-import { SCENE_SCHEMA, parseScene } from "./scene";
-import { FLY_BOOST, FLY_SPEED, MAX_FLY_DELTA, flyStep, hasFlyInput, lookStep, type FlyInput } from "./flyMath";
+import { applyCameraMove, deleteKeyframeNear, interpolatePose, interpolateTransform, upsertKeyframe } from "./keyframes";
+import { useStageUndo } from "./useStageUndo";
+import { SCENE_SCHEMA, parseScene, removeObject } from "./scene";
+import { IDLE, recorderReducer, type RecorderAction, type RecorderMode, type RecorderState } from "./recorderState";
 import { PosePanel, JOINT_LABELS } from "./PosePanel";
-import { Mannequin } from "./Mannequin";
 import { Timeline } from "./Timeline";
 import { CastPanel } from "./CastPanel";
+import { castColourPatches, pickFreeColour } from "@/lib/stageCast";
+import { loadCast, updateMember } from "@/lib/cast";
 import { DEFAULT_MANNEQUIN_COLOR, STAGE_PALETTE } from "@/lib/stageColors";
 import { JOINTS, resolvePose } from "@/lib/poses/model";
 import { projectStageKeypoints, type StageMannequin } from "@/lib/stageKeypoints";
 import { fitAspect, pickRecorderMimeType } from "@/lib/videoReference";
 import { Inventory } from "./Inventory";
-import { STAGE_LAYOUT_KEY, saveStageSnapshot } from "@/lib/stageSnapshots";
+import {
+  HoldMoveAnimator,
+  WhipMoveAnimator,
+  FlyController,
+  MOVE_KEYS,
+  MOVE_ROWS,
+  MOVE_SHORT_LABELS,
+  WHIP_ROWS,
+  WHIP_SHORT_LABELS,
+  WHIP_PAN_ANGLE_DEG,
+  WHIP_DOLLY_FACTOR,
+  MIN_DOLLY_DIST,
+  MAX_DOLLY_DIST,
+  type MoveKind,
+  type WhipKind,
+  type HoldState,
+  type WhipState,
+} from "./cameraMoves";
+import { SceneContents } from "./SceneContents";
+import { BACKDROP_COLOR, type Backdrop } from "./backdrop";
+import { DEFAULT_SIZE, DEFAULT_FOV, PURSE_SIZE } from "./sceneDefaults";
+import { saveStageSnapshot, stageLayoutKey } from "@/lib/stageSnapshots";
 
-const BACKDROP_COLOR = "#e8e2d6";
-// Chroma green for keying the captured clip in an editor.
-const GREEN_SCREEN_COLOR = "#00b140";
-
-export type Backdrop = { kind: "plain" } | { kind: "green" } | { kind: "image"; url: string };
-
-/** Backdrop wall with a user-dropped image, scaled to cover the 12x8 wall
- * (cropped, not stretched). Unlit so the plate reads as-is on camera. */
-function ImageBackdropWall({ url }: { url: string }) {
-  const [texture, setTexture] = useState<THREE.Texture | null>(null);
-  useEffect(() => {
-    let tex: THREE.Texture | null = null;
-    let cancelled = false;
-    new THREE.TextureLoader().load(url, (t) => {
-      if (cancelled) return t.dispose();
-      t.colorSpace = THREE.SRGBColorSpace;
-      const img = t.image as { width: number; height: number };
-      const wallAspect = 12 / 8;
-      const imgAspect = img.width / img.height;
-      if (imgAspect > wallAspect) {
-        t.repeat.set(wallAspect / imgAspect, 1);
-        t.offset.set((1 - t.repeat.x) / 2, 0);
-      } else {
-        t.repeat.set(1, imgAspect / wallAspect);
-        t.offset.set(0, (1 - t.repeat.y) / 2);
-      }
-      tex = t;
-      setTexture(t);
-    });
-    return () => {
-      cancelled = true;
-      tex?.dispose();
-    };
-  }, [url]);
-  // Mount only once loaded: adding a map to an already-compiled material
-  // doesn't recompile its shader, so it would render without the texture.
-  if (!texture) return null;
-  return (
-    <mesh position={[0, 4, -2.89]}>
-      <planeGeometry args={[12, 8]} />
-      <meshBasicMaterial key={texture.uuid} map={texture} toneMapped={false} />
-    </mesh>
-  );
-}
-const PROP_COLOR = "#2a2a28";
 const PALETTE = STAGE_PALETTE.map((c) => c.hex);
-const DEFAULT_SIZE = { box: 0.8, ball: 0.5 };
 // Handbag scale next to the ~1.75-unit mannequin.
-const PURSE_SIZE = { height: 0.3, length: 0.45, breadth: 0.2 };
-const PURSE_WALL = 0.012;
-const DEFAULT_FOV = 50;
 // Opt-in "+ Keypoints" toggle: when on, Capture photo also downloads the eval
 // keypoint JSON (evals/). Off by default so a normal capture is just the PNG.
 // Read through useSyncExternalStore (same approach as usePoseLibrary) since the
@@ -120,846 +94,6 @@ const INITIAL_OBJECTS: SceneObject[] = [
   { id: 8, kind: "camera", position: [-2.5, 1.6, 1], rotation: [-0.22, -1.19, 0], fov: DEFAULT_FOV },
 ];
 
-type ItemProps = {
-  id: number;
-  selected: boolean;
-  onSelect: (id: number) => void;
-  objRef: (id: number, obj: THREE.Object3D | null) => void;
-};
-
-function ShapeProp({ id, shape, position, rotation, color, size, length, breadth, selected, onSelect, objRef }: ItemProps & {
-  shape: "box" | "ball";
-  position: Vec3;
-  rotation: Vec3;
-  color: string;
-  size: number;
-  length?: number;
-  breadth?: number;
-}) {
-  return (
-    <mesh
-      ref={(mesh) => objRef(id, mesh)}
-      position={position}
-      rotation={rotation}
-      castShadow
-      receiveShadow
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onSelect(id);
-      }}
-    >
-      {shape === "box" ? (
-        <boxGeometry args={[length ?? size, size, breadth ?? size]} />
-      ) : (
-        <sphereGeometry args={[size, 32, 32]} />
-      )}
-      <meshStandardMaterial
-        color={color}
-        roughness={0.5}
-        metalness={0.05}
-        emissive={selected ? "#ffffff" : "#000000"}
-        emissiveIntensity={selected ? 0.15 : 0}
-      />
-    </mesh>
-  );
-}
-
-/**
- * Open-top hollow bag (floor + four walls + a strap), for shots from inside
- * it looking up — a solid box would back-face cull and the camera would see
- * straight through it. Walls are double-sided so the interior reads from
- * inside. The group origin is the bag's floor center, so it sits at y=0.
- */
-function Purse({ id, position, rotation, color, height, length, breadth, selected, onSelect, objRef }: ItemProps & {
-  position: Vec3;
-  rotation: Vec3;
-  color: string;
-  height: number;
-  length: number;
-  breadth: number;
-}) {
-  const t = PURSE_WALL;
-  const panels: { pos: Vec3; dims: Vec3 }[] = [
-    { pos: [0, t / 2, 0], dims: [length, t, breadth] },
-    { pos: [0, height / 2, breadth / 2 - t / 2], dims: [length, height, t] },
-    { pos: [0, height / 2, -breadth / 2 + t / 2], dims: [length, height, t] },
-    { pos: [length / 2 - t / 2, height / 2, 0], dims: [t, height, breadth] },
-    { pos: [-length / 2 + t / 2, height / 2, 0], dims: [t, height, breadth] },
-  ];
-  const material = (
-    <meshStandardMaterial
-      color={color}
-      roughness={0.6}
-      side={THREE.DoubleSide}
-      emissive={selected ? "#ffffff" : "#000000"}
-      emissiveIntensity={selected ? 0.15 : 0}
-    />
-  );
-  return (
-    <group
-      ref={(g) => objRef(id, g)}
-      position={position}
-      rotation={rotation}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onSelect(id);
-      }}
-    >
-      {panels.map(({ pos, dims }, i) => (
-        <mesh key={i} position={pos} castShadow receiveShadow>
-          <boxGeometry args={dims} />
-          {material}
-        </mesh>
-      ))}
-      {/* strap: half-torus arching over the opening along X */}
-      <mesh position={[0, height, 0]} castShadow>
-        <torusGeometry args={[length * 0.32, 0.012, 8, 24, Math.PI]} />
-        {material}
-      </mesh>
-    </group>
-  );
-}
-
-/**
- * A softbox-on-a-stand light. The spotlight's target is a plain Object3D
- * nested in the same group (not a fixed world coordinate) so the beam turns
- * with the stand instead of always pointing at a hardcoded spot — that's
- * what makes the rotate gizmo actually re-aim the light.
- */
-function LightStand({ id, position, rotation, selected, onSelect, objRef }: ItemProps & {
-  position: Vec3;
-  rotation: Vec3;
-}) {
-  const spotRef = useRef<THREE.SpotLight>(null);
-  const targetRef = useRef<THREE.Object3D>(null);
-
-  useEffect(() => {
-    if (spotRef.current && targetRef.current) {
-      spotRef.current.target = targetRef.current;
-    }
-  }, []);
-
-  return (
-    <group
-      ref={(g) => objRef(id, g)}
-      position={position}
-      rotation={rotation}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onSelect(id);
-      }}
-    >
-      {/* tripod pole */}
-      <mesh position={[0, 0.9, 0]} castShadow>
-        <cylinderGeometry args={[0.04, 0.04, 1.8, 12]} />
-        <meshStandardMaterial
-          color={PROP_COLOR}
-          roughness={0.6}
-          emissive={selected ? "#ffffff" : "#000000"}
-          emissiveIntensity={selected ? 0.15 : 0}
-        />
-      </mesh>
-      {/* softbox head, tilted toward the set */}
-      <mesh position={[0, 1.9, 0.15]} rotation={[-0.5, 0, 0]} castShadow>
-        <boxGeometry args={[0.9, 0.9, 0.15]} />
-        <meshStandardMaterial color="#f2f2f0" roughness={0.9} />
-      </mesh>
-      <spotLight ref={spotRef} position={[0, 1.9, 0.15]} angle={0.6} penumbra={0.8} intensity={30} castShadow />
-      {/* aim point, forward and down from the head — moves with the group's rotation */}
-      <object3D ref={targetRef} position={[0, 0.6, 3]} />
-    </group>
-  );
-}
-
-/** A Ritter-style fan: stand + round cage, with an arrow along local +Z showing the blow direction. */
-function WindMachine({ id, position, rotation, selected, onSelect, objRef }: ItemProps & {
-  position: Vec3;
-  rotation: Vec3;
-}) {
-  const mat = (
-    <meshStandardMaterial color={PROP_COLOR} roughness={0.6} emissive={selected ? "#ffffff" : "#000000"} emissiveIntensity={selected ? 0.15 : 0} />
-  );
-  return (
-    <group
-      ref={(g) => objRef(id, g)}
-      position={position}
-      rotation={rotation}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onSelect(id);
-      }}
-    >
-      <mesh position={[0, 0.43, 0]} castShadow>
-        <cylinderGeometry args={[0.045, 0.06, 0.76, 16]} />
-        {mat}
-      </mesh>
-      <mesh position={[0, 0.04, 0]} castShadow>
-        <cylinderGeometry args={[0.29, 0.32, 0.08, 32]} />
-        {mat}
-      </mesh>
-      <group position={[0, 1.15, 0]}>
-        {/* Yoke supports the head at its side pivots. */}
-        <mesh position={[0, -0.36, 0]} castShadow>
-          <boxGeometry args={[0.86, 0.045, 0.08]} />
-          {mat}
-        </mesh>
-        {[-1, 1].map((side) => (
-          <group key={side}>
-            <mesh position={[side * 0.41, -0.18, 0]} castShadow>
-              <boxGeometry args={[0.045, 0.36, 0.08]} />
-              {mat}
-            </mesh>
-            <mesh position={[side * 0.4, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.055, 0.055, 0.09, 16]} />
-              {mat}
-            </mesh>
-          </group>
-        ))}
-        {/* Motor and hub share the blade axis, along local +Z. */}
-        <mesh position={[0, 0, -0.16]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.105, 0.105, 0.25, 24]} />
-          {mat}
-        </mesh>
-        {[0, 1, 2].map((blade) => (
-          <group key={blade} rotation={[0, 0, blade * Math.PI * 2 / 3]}>
-            <mesh position={[0.07, 0.18, 0]} rotation={[0.12, 0.15, -0.35]} scale={[0.105, 0.18, 0.018]} castShadow>
-              <sphereGeometry args={[1, 20, 12]} />
-              <meshStandardMaterial color="#a9b3b8" metalness={0.55} roughness={0.4} />
-            </mesh>
-          </group>
-        ))}
-        <mesh position={[0, 0, 0.035]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <cylinderGeometry args={[0.075, 0.075, 0.1, 24]} />
-          {mat}
-        </mesh>
-        {/* Torus geometry already lies in XY: both guards face +Z. */}
-        {[-0.09, 0.11].map((depth) => (
-          <group key={depth} position={[0, 0, depth]}>
-            {[0.12, 0.23, 0.36].map((radius) => (
-              <mesh key={radius}>
-                <torusGeometry args={[radius, radius === 0.36 ? 0.018 : 0.006, 6, 48]} />
-                {mat}
-              </mesh>
-            ))}
-            {Array.from({ length: 8 }, (_, spoke) => (
-              <mesh key={spoke} rotation={[0, 0, spoke * Math.PI / 8]}>
-                <cylinderGeometry args={[0.005, 0.005, 0.72, 6]} />
-                {mat}
-              </mesh>
-            ))}
-          </group>
-        ))}
-        {Array.from({ length: 8 }, (_, strut) => {
-          const angle = strut * Math.PI / 4;
-          return (
-            <mesh key={strut} position={[Math.cos(angle) * 0.36, Math.sin(angle) * 0.36, 0.01]} rotation={[Math.PI / 2, 0, 0]}>
-              <cylinderGeometry args={[0.008, 0.008, 0.2, 6]} />
-              {mat}
-            </mesh>
-          );
-        })}
-      </group>
-      {/* blow direction */}
-      <mesh position={[0, 1.15, 0.65]} rotation={[Math.PI / 2, 0, 0]}>
-        <cylinderGeometry args={[0.02, 0.02, 0.5, 8]} />
-        <meshBasicMaterial color="#7fc8ff" />
-      </mesh>
-      <mesh position={[0, 1.15, 0.95]} rotation={[Math.PI / 2, 0, 0]}>
-        <coneGeometry args={[0.07, 0.15, 12]} />
-        <meshBasicMaterial color="#7fc8ff" />
-      </mesh>
-    </group>
-  );
-}
-
-/** A simple camera-shaped marker. Its own PerspectiveCamera becomes the
- * active view while "looking through" it — a full viewport swap (not a
- * picture-in-picture), so the main camera and OrbitControls step aside
- * while this one is active. `camRef` exposes the live THREE.PerspectiveCamera
- * so camera-move presets can drive its FOV directly. */
-function CameraMarker({ id, position, rotation, selected, onSelect, objRef, lookingThrough, fov, camRef }: ItemProps & {
-  position: Vec3;
-  rotation: Vec3;
-  lookingThrough: boolean;
-  fov: number;
-  camRef?: React.Ref<THREE.PerspectiveCamera>;
-}) {
-  return (
-    <group
-      ref={(g) => objRef(id, g)}
-      position={position}
-      rotation={rotation}
-      onClick={(e: ThreeEvent<MouseEvent>) => {
-        e.stopPropagation();
-        onSelect(id);
-      }}
-    >
-      {/* body + lens, hidden while looking through this camera's own view */}
-      <group visible={!lookingThrough}>
-        <mesh castShadow>
-          <boxGeometry args={[0.35, 0.25, 0.3]} />
-          <meshStandardMaterial
-            color="#1c1c1a"
-            roughness={0.4}
-            emissive={selected ? "#ffffff" : "#000000"}
-            emissiveIntensity={selected ? 0.2 : 0}
-          />
-        </mesh>
-        <mesh position={[0, 0, -0.28]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <coneGeometry args={[0.12, 0.22, 16]} />
-          <meshStandardMaterial color="#333330" roughness={0.3} metalness={0.4} />
-        </mesh>
-      </group>
-      {/* PerspectiveCamera looks down local -Z by default, same direction the lens cone points */}
-      {/* near=0.01 so the camera can sit inside a purse without clipping its walls */}
-      <PerspectiveCamera ref={camRef} makeDefault={lookingThrough} fov={fov} near={0.01} />
-    </group>
-  );
-}
-
-type SceneContentsProps = {
-  objects: SceneObject[];
-  selectedId: number | null;
-  onSelect: (id: number) => void;
-  objRef: (id: number, obj: THREE.Object3D | null) => void;
-  lookingThroughId: number | null;
-  cameraRef?: React.Ref<THREE.PerspectiveCamera>;
-  playheadTime: number;
-  poseModeId: number | null;
-  activeJoint: JointKey | null;
-  onSelectJoint: (joint: JointKey) => void;
-  jointRef: (mannequinId: number, joint: JointKey, obj: THREE.Object3D | null) => void;
-  backdrop: Backdrop;
-};
-
-/** The room shell (lights, walls, floor) plus every scene object. Box/ball/
- * mannequin render at their keyframe-interpolated transform when they have
- * keyframes, falling back to their static position/rotation otherwise —
- * computed here, declaratively, so there's nothing imperative fighting the
- * gizmo mid-drag (see the keyframe-aware branch of syncSelectedTransform in
- * StageScene for why that matters). */
-function SceneContents({
-  objects,
-  selectedId,
-  onSelect,
-  objRef,
-  lookingThroughId,
-  cameraRef,
-  playheadTime,
-  poseModeId,
-  activeJoint,
-  onSelectJoint,
-  jointRef,
-  backdrop,
-}: SceneContentsProps) {
-  // Green screen covers wall + floor (a cyc), so the whole set keys out.
-  // Wall is unlit (flat, even key); floor stays lit so contact shadows read.
-  const floorColor = backdrop.kind === "green" ? GREEN_SCREEN_COLOR : BACKDROP_COLOR;
-  return (
-    <>
-      <hemisphereLight args={[BACKDROP_COLOR, "#3a352c", 0.8]} />
-      <ambientLight intensity={0.4} />
-
-      {/* backdrop wall */}
-      <mesh position={[0, 4, -3]} receiveShadow>
-        <boxGeometry args={[12, 8, 0.2]} />
-        {backdrop.kind === "green" ? (
-          <meshBasicMaterial key="green" color={GREEN_SCREEN_COLOR} toneMapped={false} />
-        ) : (
-          <meshStandardMaterial key="lit" color={BACKDROP_COLOR} roughness={1} />
-        )}
-      </mesh>
-      {backdrop.kind === "image" && <ImageBackdropWall url={backdrop.url} />}
-      {/* floor */}
-      <mesh position={[0, 0, 0]} receiveShadow>
-        <boxGeometry args={[12, 0.2, 8]} />
-        <meshStandardMaterial color={floorColor} roughness={1} />
-      </mesh>
-
-      {objects.map((o) => {
-        const common = { id: o.id, selected: o.id === selectedId, onSelect, objRef };
-        const kf = o.keyframes?.length ? interpolateTransform(o.keyframes, playheadTime) : null;
-        const displayPosition = kf?.position ?? o.position;
-        const displayRotation = kf?.rotation ?? o.rotation;
-
-        if (o.kind === "box" || o.kind === "ball") {
-          return (
-            <ShapeProp
-              key={o.id}
-              {...common}
-              shape={o.kind}
-              position={displayPosition}
-              rotation={displayRotation}
-              color={o.color ?? PALETTE[0]}
-              size={o.size ?? DEFAULT_SIZE[o.kind]}
-              length={o.length}
-              breadth={o.breadth}
-            />
-          );
-        }
-        if (o.kind === "purse") {
-          return (
-            <Purse
-              key={o.id}
-              {...common}
-              position={displayPosition}
-              rotation={displayRotation}
-              color={o.color ?? PALETTE[0]}
-              height={o.size ?? PURSE_SIZE.height}
-              length={o.length ?? PURSE_SIZE.length}
-              breadth={o.breadth ?? PURSE_SIZE.breadth}
-            />
-          );
-        }
-        if (o.kind === "light") {
-          return <LightStand key={o.id} {...common} position={o.position} rotation={o.rotation} />;
-        }
-        if (o.kind === "wind") {
-          return <WindMachine key={o.id} {...common} position={o.position} rotation={o.rotation} />;
-        }
-        if (o.kind === "mannequin") {
-          return (
-            <Mannequin
-              key={o.id}
-              {...common}
-              position={displayPosition}
-              rotation={displayRotation}
-              color={o.color ?? DEFAULT_MANNEQUIN_COLOR}
-              pose={interpolatePose(o.keyframes, playheadTime) ?? o.pose}
-              poseMode={o.id === poseModeId}
-              activeJoint={o.id === poseModeId ? activeJoint : null}
-              onSelectJoint={onSelectJoint}
-              jointRef={(joint, obj) => jointRef(o.id, joint, obj)}
-            />
-          );
-        }
-        return (
-          <CameraMarker
-            key={o.id}
-            {...common}
-            position={displayPosition}
-            rotation={displayRotation}
-            lookingThrough={o.id === lookingThroughId}
-            fov={o.fov ?? DEFAULT_FOV}
-            camRef={cameraRef}
-          />
-        );
-      })}
-    </>
-  );
-}
-
-type MoveKind = "dolly-zoom-in" | "dolly-zoom-out" | "zoom-in" | "zoom-out" | "pan-left" | "pan-right" | "pan-top" | "pan-bottom" | "roll-left" | "roll-right";
-
-// Key bound to each move — held down (not clicked) to run it.
-const MOVE_KEYS: Record<string, MoveKind> = {
-  i: "dolly-zoom-in",
-  o: "dolly-zoom-out",
-  z: "zoom-in",
-  x: "zoom-out",
-  p: "pan-right",
-  l: "pan-left",
-  t: "pan-top",
-  b: "pan-bottom",
-  ".": "roll-right",
-  ",": "roll-left",
-};
-// Short label shown on each button — paired with the row's own move-name label.
-const MOVE_SHORT_LABELS: Record<MoveKind, string> = {
-  "dolly-zoom-in": "In (I)",
-  "dolly-zoom-out": "Out (O)",
-  "zoom-in": "In (Z)",
-  "zoom-out": "Out (X)",
-  "pan-left": "Left (L)",
-  "pan-right": "Right (P)",
-  "pan-top": "Top (T)",
-  "pan-bottom": "Bottom (B)",
-  "roll-left": "Left (,)",
-  "roll-right": "Right (.)",
-};
-// Row groupings for the popover: [negative-direction kind, positive-direction kind, row label].
-const MOVE_ROWS = [
-  ["dolly-zoom-out", "dolly-zoom-in", "Dolly zoom"],
-  ["zoom-out", "zoom-in", "Zoom"],
-  ["pan-top", "pan-bottom", "Tilt / pitch"],
-  ["pan-left", "pan-right", "Pan / yaw"],
-  ["roll-left", "roll-right", "Roll"],
-] as const;
-// How fast each move progresses per second while held.
-const MOVE_RATES: Record<MoveKind, number> = {
-  "dolly-zoom-in": 2,
-  "dolly-zoom-out": 2,
-  "zoom-in": 14,
-  "zoom-out": 14,
-  "pan-left": 24,
-  "pan-right": 24,
-  "pan-top": 24,
-  "pan-bottom": 24,
-  "roll-left": 24,
-  "roll-right": 24,
-};
-const MIN_FOV = 8;
-const MAX_FOV = 100;
-const MIN_DOLLY_DIST = 0.5;
-const MAX_DOLLY_DIST = 10;
-
-type HoldState = {
-  kind: MoveKind;
-  k?: number; // dolly-zoom-in/out only: apparent-size constant fixed at grab time
-};
-
-// Whip moves: one click plays a short, eased, self-terminating sweep —
-// unlike a MoveKind hold, they don't run for as long as you hold them down.
-type WhipKind = "whip-pan-left" | "whip-pan-right" | "whip-dolly-zoom-in" | "whip-dolly-zoom-out";
-const WHIP_SHORT_LABELS: Record<WhipKind, string> = {
-  "whip-pan-left": "Left",
-  "whip-pan-right": "Right",
-  "whip-dolly-zoom-in": "In",
-  "whip-dolly-zoom-out": "Out",
-};
-const WHIP_ROWS = [
-  ["whip-dolly-zoom-out", "whip-dolly-zoom-in", "Dolly zoom"],
-  ["whip-pan-left", "whip-pan-right", "Pan"],
-] as const;
-const WHIP_DURATION_MS = 220;
-const WHIP_PAN_ANGLE_DEG = 45;
-const WHIP_DOLLY_FACTOR = 2; // whip-in halves distance to focus, whip-out doubles it
-
-function easeInOutCubic(t: number) {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
-type WhipState = {
-  kind: WhipKind;
-  start: number; // performance.now() at click
-  from: number; // starting rotation.y (pan) or distance-to-focus (dolly)
-  to: number; // eased target for the same quantity
-  k?: number; // dolly only: apparent-size constant fixed at click, as with HoldState
-  focus?: THREE.Vector3; // dolly only
-  dir?: THREE.Vector3; // dolly only: fixed unit vector from focus out to the camera's start position
-};
-
-/**
- * Drives whichever camera move is currently held by mutating the camera's
- * live Object3D/PerspectiveCamera directly every frame (not via React state
- * — that would mean a re-render per frame). `holdRef` is written from
- * outside (keyboard/mouse handlers in StageScene) and read here every
- * frame; `nodesRef`/`cameraIdRef` are dereferenced inside useFrame rather
- * than resolved by the caller during render, since reading a ref's
- * `.current` in a render body is unsound (see the syncSelectedTransform
- * comment below for the same reasoning).
- */
-function HoldMoveAnimator({
-  nodesRef,
-  cameraIdRef,
-  camRef,
-  holdRef,
-}: {
-  nodesRef: React.RefObject<Map<number, THREE.Object3D>>;
-  cameraIdRef: React.RefObject<number | null>;
-  camRef: React.RefObject<THREE.PerspectiveCamera | null>;
-  holdRef: React.RefObject<HoldState | null>;
-}) {
-  // Reused every frame instead of `new THREE.Vector3()` inside useFrame —
-  // allocating there was GC pressure on every single frame of a held dolly
-  // move (zoom/pan don't allocate anything per frame, which is why only
-  // dolly ever jittered).
-  const dirRef = useRef(new THREE.Vector3());
-  const focusRef = useRef(new THREE.Vector3(0, 1, 0));
-
-  useFrame((_, delta) => {
-    const hold = holdRef.current;
-    const cameraId = cameraIdRef.current;
-    if (!hold || cameraId === null) return;
-    const camNode = nodesRef.current.get(cameraId);
-    const cam = camRef.current;
-    if (!camNode || !cam) return;
-
-    const rate = MOVE_RATES[hold.kind];
-
-    if (hold.kind === "zoom-in" || hold.kind === "zoom-out") {
-      // FOV only — a plain optical zoom, camera stays put.
-      const sign = hold.kind === "zoom-in" ? -1 : 1;
-      cam.fov = THREE.MathUtils.clamp(cam.fov + sign * rate * delta, MIN_FOV, MAX_FOV);
-      cam.updateProjectionMatrix();
-    } else if (hold.kind === "pan-left" || hold.kind === "pan-right") {
-      // Rotate in place — position/FOV untouched, matches swinging a camera
-      // on a fixed tripod head.
-      const sign = hold.kind === "pan-right" ? 1 : -1;
-      camNode.rotation.y += sign * THREE.MathUtils.degToRad(rate * delta);
-    } else if (hold.kind === "pan-top" || hold.kind === "pan-bottom") {
-      // Tilt — same idea as pan, but around the local X axis.
-      const sign = hold.kind === "pan-top" ? 1 : -1;
-      camNode.rotation.x += sign * THREE.MathUtils.degToRad(rate * delta);
-    } else if (hold.kind === "roll-left" || hold.kind === "roll-right") {
-      // Roll — rotate around the local Z axis.
-      const sign = hold.kind === "roll-right" ? 1 : -1;
-      camNode.rotation.z += sign * THREE.MathUtils.degToRad(rate * delta);
-    } else if ((hold.kind === "dolly-zoom-in" || hold.kind === "dolly-zoom-out") && hold.k !== undefined) {
-      // Move along the focus axis while adjusting FOV to compensate, so the
-      // focus point stays the same apparent size and the background warps —
-      // the actual Vertigo/"trombone" effect, not a plain push-in/pull-out.
-      // Derivation: apparent size ∝ 1 / (distance · tan(fov/2)), so holding
-      // that product constant (k, fixed at grab time) gives fov from dist.
-      //
-      // Must track straight toward/away from the focus point, NOT the
-      // camera's facing direction — the camera is basically never aimed
-      // exactly at the focus (even the default pose is off by a few
-      // degrees, more so after a pan/tilt/roll). Sliding along facing-
-      // direction instead of the to-focus radius let position drift past
-      // the ray's closest approach to the focus; once past that point,
-      // moving further in the same fixed forward direction *increased*
-      // distance-to-focus while the loop still thought it was dollying in,
-      // so it kept pushing forward — a feedback runaway on long holds.
-      const sign = hold.kind === "dolly-zoom-in" ? -1 : 1;
-      const focus = focusRef.current;
-      const dir = dirRef.current.subVectors(focus, camNode.position).normalize();
-      const dist = camNode.position.distanceTo(focus);
-      const newDist = THREE.MathUtils.clamp(dist + sign * rate * delta, MIN_DOLLY_DIST, MAX_DOLLY_DIST);
-      camNode.position.addScaledVector(dir, dist - newDist);
-      cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(hold.k / newDist)), MIN_FOV, MAX_FOV);
-      cam.updateProjectionMatrix();
-    }
-  });
-
-  return null;
-}
-
-/** Drives a whip move: unlike HoldMoveAnimator, this runs to completion on
- * its own timer once started — from/to and duration are fixed at click time
- * (startWhip), so this component just interpolates between them every frame
- * with an ease-in/ease-out curve and clears itself (and calls onSettled)
- * when the timer runs out. */
-function WhipMoveAnimator({
-  nodesRef,
-  cameraIdRef,
-  camRef,
-  whipRef,
-  onSettled,
-}: {
-  nodesRef: React.RefObject<Map<number, THREE.Object3D>>;
-  cameraIdRef: React.RefObject<number | null>;
-  camRef: React.RefObject<THREE.PerspectiveCamera | null>;
-  whipRef: React.RefObject<WhipState | null>;
-  onSettled: () => void;
-}) {
-  useFrame(() => {
-    const whip = whipRef.current;
-    const cameraId = cameraIdRef.current;
-    if (!whip || cameraId === null) return;
-    const camNode = nodesRef.current.get(cameraId);
-    const cam = camRef.current;
-    if (!camNode || !cam) return;
-
-    const t = Math.min((performance.now() - whip.start) / WHIP_DURATION_MS, 1);
-    const eased = easeInOutCubic(t);
-
-    if (whip.kind === "whip-pan-left" || whip.kind === "whip-pan-right") {
-      camNode.rotation.y = whip.from + (whip.to - whip.from) * eased;
-    } else if (whip.k !== undefined && whip.focus && whip.dir) {
-      const dist = whip.from + (whip.to - whip.from) * eased;
-      camNode.position.copy(whip.focus).addScaledVector(whip.dir, dist);
-      cam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(whip.k / dist)), MIN_FOV, MAX_FOV);
-      cam.updateProjectionMatrix();
-    }
-
-    if (t >= 1) {
-      whipRef.current = null;
-      onSettled();
-    }
-  });
-
-  return null;
-}
-
-/**
- * Fly controls for the camera while looking through it: W/A/S/D move along
- * the view (Q/E down/up, Shift for boost), and holding the right mouse button
- * while dragging looks around. F + primary drag and the Drag to look
- * toggle offer the same control without a secondary mouse button.
- * Like the move animators, it mutates the
- * camera's live node directly every frame and only writes back to React
- * state (`onSettled`) once the input stops, so there's no re-render per frame.
- * Look gestures are intercepted before gizmos and click-to-select.
- * Does nothing outside camera view, and yields to a whip
- * move that's mid-flight since both drive the same node.
- */
-function FlyController({
-  active,
-  dragLookEnabled,
-  nodesRef,
-  cameraIdRef,
-  whipRef,
-  onSettled,
-}: {
-  active: boolean;
-  dragLookEnabled: boolean;
-  nodesRef: React.RefObject<Map<number, THREE.Object3D>>;
-  cameraIdRef: React.RefObject<number | null>;
-  whipRef: React.RefObject<WhipState | null>;
-  onSettled: () => void;
-}) {
-  const canvas = useThree((s) => s.gl.domElement);
-  const keys = useRef(new Set<string>());
-  const input = useRef<FlyInput>({ forward: 0, right: 0, up: 0 });
-  const wasMoving = useRef(false);
-  const onSettledRef = useRef(onSettled);
-  useEffect(() => {
-    onSettledRef.current = onSettled;
-  }, [onSettled]);
-
-  useEffect(() => {
-    if (!active) return;
-    const pressed = keys.current;
-    let lookPointerId: number | null = null;
-    let lookButton = 2;
-    let suppressClick = false;
-    let lastX = 0;
-    let lastY = 0;
-    const originalCursor = canvas.style.cursor;
-    const updateCursor = () => {
-      canvas.style.setProperty("cursor", lookPointerId !== null ? "grabbing" : dragLookEnabled || pressed.has("KeyF") ? "grab" : originalCursor);
-    };
-    const stopLooking = () => {
-      if (lookPointerId === null) return;
-      const pointerId = lookPointerId;
-      lookPointerId = null;
-      if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
-      updateCursor();
-      onSettledRef.current();
-    };
-    updateCursor();
-
-    const cameraNode = () => {
-      const id = cameraIdRef.current;
-      return id === null ? undefined : nodesRef.current.get(id);
-    };
-    const flushMoving = () => {
-      if (wasMoving.current) {
-        wasMoving.current = false;
-        onSettledRef.current();
-      }
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      pressed.add(e.code);
-      if (e.code === "KeyF") {
-        e.preventDefault();
-        updateCursor();
-      }
-    };
-    const onKeyUp = (e: KeyboardEvent) => {
-      pressed.delete(e.code);
-      if (e.code === "KeyF") {
-        if (!dragLookEnabled && lookButton === 0) stopLooking();
-        updateCursor();
-      }
-    };
-    const onBlur = () => {
-      pressed.clear();
-      stopLooking();
-      updateCursor();
-      flushMoving();
-    };
-    const onPointerDown = (e: PointerEvent) => {
-      suppressClick = false;
-      if (e.button !== 2 && !(e.button === 0 && (dragLookEnabled || pressed.has("KeyF")))) return;
-      if (lookPointerId !== null) return;
-      // Capture before the scene/gizmo handlers, so a look drag cannot
-      // select or manipulate a prop beneath the pointer.
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      suppressClick = true;
-      lookPointerId = e.pointerId;
-      lookButton = e.button;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      canvas.setPointerCapture(e.pointerId);
-      updateCursor();
-    };
-    const onPointerMove = (e: PointerEvent) => {
-      if (e.pointerId !== lookPointerId) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      const node = cameraNode();
-      if (node && !whipRef.current) lookStep(node.quaternion, dx, dy);
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (e.pointerId !== lookPointerId) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      stopLooking();
-    };
-    const onLostPointerCapture = (e: PointerEvent) => {
-      if (e.pointerId === lookPointerId) stopLooking();
-    };
-    const onClick = (e: MouseEvent) => {
-      if (!suppressClick) return;
-      suppressClick = false;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    };
-    const onContextMenu = (e: Event) => e.preventDefault();
-
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    window.addEventListener("blur", onBlur);
-    canvas.addEventListener("pointerdown", onPointerDown, true);
-    canvas.addEventListener("pointermove", onPointerMove, true);
-    canvas.addEventListener("pointerup", onPointerUp, true);
-    canvas.addEventListener("pointercancel", onPointerUp, true);
-    canvas.addEventListener("lostpointercapture", onLostPointerCapture);
-    canvas.addEventListener("click", onClick, true);
-    canvas.addEventListener("contextmenu", onContextMenu);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      window.removeEventListener("blur", onBlur);
-      canvas.removeEventListener("pointerdown", onPointerDown, true);
-      canvas.removeEventListener("pointermove", onPointerMove, true);
-      canvas.removeEventListener("pointerup", onPointerUp, true);
-      canvas.removeEventListener("pointercancel", onPointerUp, true);
-      canvas.removeEventListener("lostpointercapture", onLostPointerCapture);
-      canvas.removeEventListener("click", onClick, true);
-      canvas.removeEventListener("contextmenu", onContextMenu);
-      pressed.clear();
-      stopLooking();
-      canvas.style.setProperty("cursor", originalCursor);
-      flushMoving();
-    };
-  }, [active, dragLookEnabled, canvas, cameraIdRef, nodesRef, whipRef]);
-
-  useFrame((_, delta) => {
-    if (!active) return;
-    const pressed = keys.current;
-    const axis = (pos: string, neg: string) => (pressed.has(pos) ? 1 : 0) - (pressed.has(neg) ? 1 : 0);
-    const i = input.current;
-    i.forward = axis("KeyW", "KeyS");
-    i.right = axis("KeyD", "KeyA");
-    i.up = axis("KeyE", "KeyQ");
-
-    const moving = hasFlyInput(i);
-    const cameraId = cameraIdRef.current;
-    const node = cameraId === null ? undefined : nodesRef.current.get(cameraId);
-    if (moving && node && !whipRef.current) {
-      const boost = pressed.has("ShiftLeft") || pressed.has("ShiftRight") ? FLY_BOOST : 1;
-      // capped so a stalled frame (tab switch, GC hitch) can't lurch the camera
-      flyStep(node.position, node.quaternion, i, FLY_SPEED * boost, Math.min(delta, MAX_FLY_DELTA));
-    }
-    if (wasMoving.current && !moving) onSettledRef.current();
-    wasMoving.current = moving;
-  });
-
-  return null;
-}
-
 /** Advances the timeline playhead while playing. A plain useFrame instead of
  * a setInterval/rAF loop of its own, and reads isPlaying/duration straight
  * from props (refreshed every render) rather than a ref, since every
@@ -993,15 +127,15 @@ function TransformReadout({ mode, position, rotation, label }: { mode: "translat
   );
 }
 
-/** Reads a saved layout on mount. Safe as a `useState` lazy initializer
+/** Reads the project's saved layout on mount. Safe as a `useState` lazy initializer
  * (rather than an effect) because none of the objects it returns changes
  * any server-rendered DOM — the 3D content is drawn imperatively onto a
  * <canvas>, not diffed HTML, so there's no hydration mismatch to avoid by
  * deferring this to an effect. */
-function loadSavedObjects(): SceneObject[] {
+function loadSavedObjects(projectId: string): SceneObject[] {
   if (typeof window === "undefined") return INITIAL_OBJECTS;
   try {
-    const saved = localStorage.getItem(STAGE_LAYOUT_KEY);
+    const saved = localStorage.getItem(stageLayoutKey(projectId));
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -1041,8 +175,9 @@ async function waitForCanvasAspect(canvas: HTMLCanvasElement, aspect: number) {
   await waitFrames(2);
 }
 
-export function StageScene() {
-  const [objects, setObjects] = useState(loadSavedObjects);
+/** Works on one project throughout, even if the active one is switched in another tab. */
+export function StageScene({ projectId }: { projectId: string }) {
+  const { objects, edit: editObjects } = useStageUndo(() => loadSavedObjects(projectId));
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [gizmoMode, setGizmoMode] = useState<"translate" | "rotate" | "pose">("translate");
   const [activeJoint, setActiveJoint] = useState<JointKey | null>("leftArm");
@@ -1051,7 +186,16 @@ export function StageScene() {
   const [newBreadth, setNewBreadth] = useState(0.8);
   const [lookingThrough, setLookingThrough] = useState(false);
   const [dragLookEnabled, setDragLookEnabled] = useState(false);
-  const [isRecording, setIsRecording] = useState(false);
+  // One lifecycle for the recorder; the ref mirrors it so async handlers
+  // read the current phase rather than a stale render.
+  const [recorder, setRecorder] = useState<RecorderState>(IDLE);
+  const recorderRef = useRef<RecorderState>(IDLE);
+  const dispatchRecorder = (action: RecorderAction) => {
+    recorderRef.current = recorderReducer(recorderRef.current, action);
+    setRecorder(recorderRef.current);
+  };
+  // Bumped to cancel an arming that is still waiting on frames.
+  const armToken = useRef(0);
   // Letterboxes camera view to a centred 9:16 frame and sizes the canvas to
   // it, so photos and recordings come out as real 9:16 pixels.
   const [frameLock, setFrameLock] = useState(false);
@@ -1074,6 +218,9 @@ export function StageScene() {
   // Mirrors whipRef for UI highlighting only, same reasoning as activeHoldKind.
   const [activeWhipKind, setActiveWhipKind] = useState<WhipKind | null>(null);
   const [playheadTime, setPlayheadTime] = useState(0);
+  // Latest playhead for window-level handlers that may hold a stale closure.
+  const playheadRef = useRef(0);
+  playheadRef.current = playheadTime;
   const [isPlaying, setIsPlaying] = useState(false);
 
   const canvasEl = useRef<HTMLCanvasElement | null>(null);
@@ -1090,9 +237,6 @@ export function StageScene() {
   const mediaRecorder = useRef<MediaRecorder | null>(null);
   const recordedChunks = useRef<Blob[]>([]);
   const cameraFovRef = useRef<THREE.PerspectiveCamera | null>(null);
-  // Whether capture/recording auto-entered camera view (vs. the user already
-  // being there) — only auto-entered sessions auto-exit when done.
-  const autoEnteredCameraView = useRef(false);
   const holdRef = useRef<HoldState | null>(null);
   const whipRef = useRef<WhipState | null>(null);
 
@@ -1141,69 +285,67 @@ export function StageScene() {
     }, "image/png");
   }
 
-  // Set while a "Record take" is running: the recorder stops itself when
-  // timeline playback reaches the end (see the effect below).
-  const recordingTake = useRef(false);
+  // A take stops itself when timeline playback reaches the end.
+  useEffect(() => {
+    if (recorder.phase === "recording" && recorder.mode === "take" && !isPlaying) {
+      mediaRecorder.current?.stop();
+    }
+  }, [recorder, isPlaying]);
 
-  async function recordTake() {
-    if (isRecording || !cameraObj) return;
-    setIsPlaying(false);
-    setPlayheadTime(0);
-    await toggleRecording();
-    // toggleRecording can bail before starting (no canvas yet) — only arm
-    // the take if a recorder is actually running.
-    if (mediaRecorder.current?.state !== "recording") return;
-    recordingTake.current = true;
-    setIsPlaying(true);
+  function stopRecording() {
+    mediaRecorder.current?.stop();
   }
 
-  useEffect(() => {
-    if (isRecording && recordingTake.current && !isPlaying) {
-      recordingTake.current = false;
-      mediaRecorder.current?.stop();
-    }
-  }, [isRecording, isPlaying]);
-
-  async function toggleRecording() {
-    if (isRecording) {
-      mediaRecorder.current?.stop();
-      return;
-    }
+  async function startRecording(mode: RecorderMode) {
+    if (recorderRef.current.phase !== "idle") return;
     // Same early-click guard as capturePhoto.
     if (!cameraObj || !canvasEl.current) return;
     const wasLookingThrough = lookingThrough;
+    dispatchRecorder({ type: "arm", mode, autoEntered: !wasLookingThrough });
+    const token = ++armToken.current;
+    const cancelled = () => armToken.current !== token;
+    if (mode === "take") {
+      setIsPlaying(false);
+      setPlayheadTime(0);
+    }
     if (!wasLookingThrough) {
       setLookingThrough(true);
       await waitFrames(3);
+      if (cancelled()) return;
     }
-    autoEnteredCameraView.current = !wasLookingThrough;
     const canvas = canvasEl.current;
-    if (!canvas) return;
-    if (frameLock) await waitForCanvasAspect(canvas, FRAME_ASPECT);
+    if (!canvas) {
+      dispatchRecorder({ type: "finish" });
+      return;
+    }
+    if (frameLock) {
+      await waitForCanvasAspect(canvas, FRAME_ASPECT);
+      if (cancelled()) return;
+    }
     // Seedance takes MP4/MOV only; WebM is the fallback for browsers whose
     // MediaRecorder can't write MP4 (we don't bundle a transcoder).
     const { mimeType, ext, seedanceReady } = pickRecorderMimeType((t) => MediaRecorder.isTypeSupported(t));
     const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType });
     // The layout being filmed, logged with the take when it's sent (ENG-001).
     const recordedLayout = objects;
+    const autoEntered = !wasLookingThrough;
     recordedChunks.current = [];
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) recordedChunks.current.push(e.data);
     };
     recorder.onstop = () => {
-      // Every stop path (button, take end, pause) lands here, so a take cut
-      // short can't leave the flag set and kill the next manual recording.
-      recordingTake.current = false;
+      // Every stop path (button, take end, leaving view) lands here.
       const ts = Date.now();
       saveStageSnapshot(localStorage, ts, recordedLayout);
       downloadBlob(new Blob(recordedChunks.current, { type: mimeType }), `stage-clip-${ts}.${ext}`);
       setRecorderNotice(seedanceReady ? null : "Saved as WebM: convert to MP4 before sending to Seedance.");
-      setIsRecording(false);
-      if (autoEnteredCameraView.current) setLookingThrough(false);
+      dispatchRecorder({ type: "finish" });
+      if (autoEntered) setLookingThrough(false);
     };
     recorder.start();
     mediaRecorder.current = recorder;
-    setIsRecording(true);
+    dispatchRecorder({ type: "start" });
+    if (mode === "take") setIsPlaying(true);
   }
 
   const nodes = useRef(new Map<number, THREE.Object3D>());
@@ -1265,6 +407,22 @@ export function StageScene() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Delete/Backspace removes the selection (never the camera; see removeObject).
+  useEffect(() => {
+    if (selectedId === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+      e.preventDefault();
+      deleteSelected();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+
   // Toolbar menus are native <details>: close them on an outside click or
   // Escape, which also keeps only one open (opening another is an outside click).
   useEffect(() => {
@@ -1285,16 +443,21 @@ export function StageScene() {
   // Auto-save on every change (drag, rotate, pose, keyframe, add, duplicate).
   useEffect(() => {
     try {
-      localStorage.setItem(STAGE_LAYOUT_KEY, JSON.stringify(objects));
+      localStorage.setItem(stageLayoutKey(projectId), JSON.stringify(objects));
     } catch {
       // storage full or unavailable (private browsing) — layout just won't persist
     }
-  }, [objects]);
+  }, [objects, projectId]);
 
   // Recording only makes sense while looking through the camera — stop it
   // (and trigger the download) if the user exits that view mid-recording.
+  // Leaving the view while still arming aborts the arming instead.
   useEffect(() => {
-    if (!lookingThrough && mediaRecorder.current?.state === "recording") {
+    if (lookingThrough) return;
+    if (recorderRef.current.phase === "arming") {
+      armToken.current++;
+      dispatchRecorder({ type: "finish" });
+    } else if (mediaRecorder.current?.state === "recording") {
       mediaRecorder.current.stop();
     }
   }, [lookingThrough]);
@@ -1320,7 +483,7 @@ export function StageScene() {
     try {
       const loaded = parseScene(JSON.parse(await file.text()));
       nextId.current = Math.max(nextId.current, ...loaded.map((o) => o.id + 1));
-      setObjects(loaded);
+      editObjects(() => loaded);
       setSelectedId(null);
       setGizmoMode("translate");
       setPlayheadTime(0);
@@ -1332,15 +495,35 @@ export function StageScene() {
 
   function resetLayout() {
     try {
-      localStorage.removeItem(STAGE_LAYOUT_KEY);
+      localStorage.removeItem(stageLayoutKey(projectId));
     } catch {}
-    setObjects(INITIAL_OBJECTS);
+    editObjects(() => INITIAL_OBJECTS);
     setSelectedId(null);
     setGizmoMode("translate");
     setActiveJoint(null);
     setPlayheadTime(0);
     setIsPlaying(false);
   }
+
+  // Keep every cast member's stageColor in step with the mannequin they stand
+  // on, whatever changed it (assign, reassign, reset, import, delete).
+  const castSignature = objects
+    .filter((o) => o.kind === "mannequin")
+    .map((o) => `${o.castId ?? ""}:${o.color ?? ""}`)
+    .join("|");
+  useEffect(() => {
+    let cancelled = false;
+    loadCast(projectId)
+      .then((cast) => {
+        if (cancelled) return;
+        for (const p of castColourPatches(cast, objects)) updateMember(p.id, { stageColor: p.stageColor }, projectId).catch(() => {});
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [castSignature]);
 
   const cameraObj = objects.find((o) => o.kind === "camera") ?? null;
   // Not tied to selection — capture/record and the move presets need to
@@ -1356,6 +539,9 @@ export function StageScene() {
   }, [cameraObj?.id]);
 
   const selected = objects.find((o) => o.id === selectedId) ?? null;
+  // Undo/redo can take the selected object away; drop the selection with it
+  // so the gizmo doesn't stay attached to a node that has left the scene.
+  if (selectedId !== null && !selected) setSelectedId(null);
   const canDuplicate = selected?.kind === "box" || selected?.kind === "ball" || selected?.kind === "purse";
   const canKeyframeSelection =
     selected?.kind === "box" ||
@@ -1396,7 +582,7 @@ export function StageScene() {
       kind,
       position: [0, 0, 2],
       rotation: [0, 0, 0],
-      color: PALETTE[id % PALETTE.length],
+      color: pickFreeColour(objects, id),
     };
     if (kind === "box") {
       base.position = [0, newSize / 2, 2];
@@ -1422,14 +608,21 @@ export function StageScene() {
     }
     // mannequin stands at y=0 — its own geometry is already floor-relative,
     // and its rest pose defaults inside the Mannequin component
-    setObjects((prev) => [...prev, base]);
+    editObjects((prev) => [...prev, base]);
     setInventoryOpen(false);
     setSelectedId(id);
     setGizmoMode("translate");
   }
 
+  function deleteSelected() {
+    if (selectedId === null) return;
+    const id = selectedId;
+    editObjects((prev) => removeObject(prev, id));
+    if (objects.find((o) => o.id === id)?.kind !== "camera") setSelectedId(null);
+  }
+
   function updateWind(patch: Partial<SceneObject>) {
-    setObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, ...patch } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, ...patch } : o)));
   }
 
   // Ctrl+drag leaves a copy at the start position — the gizmo keeps
@@ -1438,7 +631,7 @@ export function StageScene() {
   function handleGizmoMouseDown() {
     if (!ctrlHeld.current || !selected || !canDuplicate) return;
     const clone: SceneObject = { ...selected, id: nextId.current++ };
-    setObjects((prev) => [...prev, clone]);
+    editObjects((prev) => [...prev, clone]);
   }
 
   // Fires continuously while dragging. Reads the gizmo-mutated transform
@@ -1455,7 +648,7 @@ export function StageScene() {
     if (selectedId === null || !selectedNode || selected?.keyframes?.length) return;
     const { x, y, z } = selectedNode.position;
     const rotation: Vec3 = [selectedNode.rotation.x, selectedNode.rotation.y, selectedNode.rotation.z];
-    setObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, position: [x, y, z], rotation } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === selectedId ? { ...o, position: [x, y, z], rotation } : o)));
   }
 
   /** The pose a mannequin shows at the playhead: its pose track if it has
@@ -1471,7 +664,7 @@ export function StageScene() {
    * Figures without pose keys keep the plain static write. */
   function writeSelectedPose(edit: (current: MannequinPose) => MannequinPose) {
     if (selectedId === null) return;
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selectedId) return o;
         const pose = edit(poseAtPlayhead(o));
@@ -1503,7 +696,7 @@ export function StageScene() {
     if (!camNode || !cam) return;
     const position: Vec3 = [camNode.position.x, camNode.position.y, camNode.position.z];
     const rotation: Vec3 = [camNode.rotation.x, camNode.rotation.y, camNode.rotation.z];
-    setObjects((prev) => prev.map((o) => (o.id === cameraId ? { ...o, position, rotation, fov: cam.fov } : o)));
+    editObjects((prev) => prev.map((o) => (o.id === cameraId ? applyCameraMove(o, position, rotation, cam.fov, playheadRef.current) : o)));
   }
 
   // Grabbed on keydown/mousedown. Ignores a repeat trigger for the move
@@ -1601,7 +794,7 @@ export function StageScene() {
     if (!selected || !node || !canKeyframeSelection) return;
     const { x, y, z } = node.position;
     const rotation: Vec3 = [node.rotation.x, node.rotation.y, node.rotation.z];
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selected.id) return o;
         // A mannequin's key also captures the pose it shows right now, so
@@ -1616,7 +809,7 @@ export function StageScene() {
     if (!selected) return;
     const { keyframes, removed } = deleteKeyframeNear(selected.keyframes, playheadTime);
     if (!removed) return;
-    setObjects((prev) =>
+    editObjects((prev) =>
       prev.map((o) => {
         if (o.id !== selected.id) return o;
         // Likewise for the pose track: when its last key goes, keep that
@@ -1878,14 +1071,14 @@ export function StageScene() {
                 </button>
               </div>
               <CastPanel
+                projectId={projectId}
                 open={castOpen}
                 onToggle={() => setCastOpen((v) => !v)}
                 canAssign={selected?.kind === "mannequin"}
                 assignedId={selected?.kind === "mannequin" ? (selected.castId ?? null) : null}
-                mannequinColor={selected?.kind === "mannequin" ? (selected.color ?? DEFAULT_MANNEQUIN_COLOR) : DEFAULT_MANNEQUIN_COLOR}
                 onAssign={(castId) => {
                   if (!selected || selected.kind !== "mannequin") return;
-                  setObjects((prev) => prev.map((o) => (o.id === selected.id ? { ...o, castId: castId ?? undefined } : o)));
+                  editObjects((prev) => prev.map((o) => (o.id === selected.id ? { ...o, castId: castId ?? undefined } : o)));
                 }}
               />
             </div>
@@ -1932,9 +1125,9 @@ export function StageScene() {
                       </button>
                     </div>
                   </details>
-                  {isRecording ? (
+                  {recorder.phase === "recording" ? (
                     // Stop stays one click away, never tucked in a menu.
-                    <button onClick={toggleRecording} className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors bg-accent text-bg font-medium">
+                    <button onClick={stopRecording} className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors bg-accent text-bg font-medium">
                       ● Stop recording
                     </button>
                   ) : (
@@ -1942,15 +1135,17 @@ export function StageScene() {
                       <summary className="cursor-pointer list-none rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg [&::-webkit-details-marker]:hidden">Record ▾</summary>
                       <div className="absolute bottom-full left-0 mb-2 flex flex-col items-start gap-1 rounded-2xl border border-border bg-bg-panel p-2" onClick={closeMenuOnPick}>
                         <button
-                          onClick={toggleRecording}
-                          className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg"
+                          onClick={() => startRecording("clip")}
+                          disabled={recorder.phase === "arming"}
+                          className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg disabled:opacity-40"
                         >
                           Clip
                         </button>
                         <button
-                          onClick={recordTake}
+                          onClick={() => startRecording("take")}
+                          disabled={recorder.phase === "arming"}
                           title="Plays the timeline from 0 while recording and stops at the end"
-                          className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg"
+                          className="rounded-full px-3 py-1.5 text-[10px] uppercase tracking-[0.2em] transition-colors text-fg-dim hover:text-fg disabled:opacity-40"
                         >
                           Take
                         </button>
@@ -2087,6 +1282,15 @@ export function StageScene() {
 
           {selected && selectedDisplay && (
             <div className="ml-auto flex flex-col items-end gap-1 text-right">
+              {selected.kind !== "camera" && (
+                <button
+                  onClick={deleteSelected}
+                  title="Delete object (Delete / Backspace)"
+                  className="rounded-full border border-border bg-bg-panel px-3 py-1 text-[10px] uppercase tracking-[0.2em] text-fg-dim transition-colors hover:border-accent hover:text-fg"
+                >
+                  Delete object
+                </button>
+              )}
               {canDuplicate && (
                 <p className="text-[10px] uppercase tracking-[0.15em] text-fg-faint">hold ctrl and drag to duplicate</p>
               )}

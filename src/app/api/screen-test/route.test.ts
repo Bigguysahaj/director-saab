@@ -1,4 +1,7 @@
 // @vitest-environment node
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
@@ -6,8 +9,8 @@ vi.mock("@/lib/openrouter", () => ({ isConfigured: () => Boolean(process.env.OPE
 vi.mock("@/lib/modelark", () => ({ isArkConfigured: () => Boolean(process.env.ARK_API_KEY), generateImage: vi.fn() }));
 vi.mock("@/lib/screenTestStore", () => ({
   listScreenTests: vi.fn(async () => []),
-  saveScreenTest: vi.fn(async (_image: string, cost: number | null, meta: object) => ({ cost, ...meta })),
-  toClientScreenTest: vi.fn((record) => record),
+  saveScreenTest: vi.fn(async (_project: string, _image: string, cost: number | null, meta: object) => ({ cost, ...meta })),
+  toClientScreenTest: vi.fn((_project, record) => record),
 }));
 
 import { generateImage as generateArkImage } from "@/lib/modelark";
@@ -24,15 +27,20 @@ const post = (body: unknown) =>
 const refs = () => vi.mocked(generateOpenRouterImage).mock.calls[0][0].input_references?.map((r) => (r as { image_url: { url: string } }).image_url.url);
 const promptSent = () => vi.mocked(generateOpenRouterImage).mock.calls[0][0].prompt;
 
-beforeEach(() => {
+let root: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "director-screen-test-api-"));
+  vi.stubEnv("DIRECTOR_DATA_DIR", root);
   vi.stubEnv("ARK_API_KEY", "test");
   vi.stubEnv("OPENROUTER_API_KEY", "test");
   vi.mocked(generateArkImage).mockResolvedValue({ data: [{ b64_json: "RESULT", media_type: "image/jpeg" }], usage: { cost: 0.04 } });
   vi.mocked(generateOpenRouterImage).mockResolvedValue({ data: [{ b64_json: "R", media_type: "image/png" }], usage: { cost: 0.03 } });
 });
-afterEach(() => {
+afterEach(async () => {
   vi.clearAllMocks();
   vi.unstubAllEnvs();
+  await rm(root, { recursive: true, force: true });
 });
 
 const arkBody = {
@@ -51,7 +59,7 @@ describe("POST /api/screen-test", () => {
     expect(generateArkImage).toHaveBeenCalledOnce();
     expect(vi.mocked(generateArkImage).mock.calls[0][0].input_references).toHaveLength(3);
     expect(generateOpenRouterImage).not.toHaveBeenCalled();
-    expect(saveScreenTest).toHaveBeenCalledWith("data:image/jpeg;base64,RESULT", 0.04, expect.anything());
+    expect(saveScreenTest).toHaveBeenCalledWith("default", "data:image/jpeg;base64,RESULT", 0.04, expect.anything());
   });
 
   it("returns 501 with a missing Ark key", async () => {
@@ -68,7 +76,7 @@ describe("POST /api/screen-test", () => {
     expect(refs()).toEqual([IMG]);
     expect(promptSent()).toContain("make it night");
     expect(promptSent()).not.toMatch(/mannequin/i);
-    expect(saveScreenTest).toHaveBeenCalledWith("data:image/png;base64,R", 0.03, {
+    expect(saveScreenTest).toHaveBeenCalledWith("default", "data:image/png;base64,R", 0.03, {
       prompt: "make it night", model: GEMINI, inputs: { kind: "edit", cast: [], image: true },
     });
   });
@@ -79,7 +87,7 @@ describe("POST /api/screen-test", () => {
     expect(promptSent()).toContain("Ana is shown in reference images 1–2");
     expect(promptSent()).toContain("Ben is shown in reference image 3");
     expect(promptSent()).toContain("Ana hands Ben a letter");
-    expect(vi.mocked(saveScreenTest).mock.calls[0][2]).toMatchObject({ inputs: { kind: "cast", cast: ["Ana", "Ben"], image: false } });
+    expect(vi.mocked(saveScreenTest).mock.calls[0][3]).toMatchObject({ inputs: { kind: "cast", cast: ["Ana", "Ben"], image: false } });
   });
 
   it("puts the scene image first when cast and an image are both given", async () => {
@@ -88,7 +96,7 @@ describe("POST /api/screen-test", () => {
     expect(promptSent()).toContain("Reference image 1 is the scene");
     expect(promptSent()).toContain("Ana is shown in reference images 2–3");
     expect(promptSent()).toContain("Ben is shown in reference image 4");
-    expect(vi.mocked(saveScreenTest).mock.calls[0][2]).toMatchObject({ inputs: { image: true } });
+    expect(vi.mocked(saveScreenTest).mock.calls[0][3]).toMatchObject({ inputs: { image: true } });
   });
 
   it("keeps the stage flow, appending the owner's prompt when given", async () => {
@@ -98,7 +106,7 @@ describe("POST /api/screen-test", () => {
     expect(refs()).toEqual([P, A1, A2]);
     expect(promptSent().startsWith(base)).toBe(true);
     expect(promptSent().endsWith("make it dusk")).toBe(true);
-    expect(vi.mocked(saveScreenTest).mock.calls[0][2]).toMatchObject({ inputs: { kind: "stage", cast: ["Ana"], image: true } });
+    expect(vi.mocked(saveScreenTest).mock.calls[0][3]).toMatchObject({ inputs: { kind: "stage", cast: ["Ana"], image: true } });
     vi.mocked(generateOpenRouterImage).mockClear();
     expect((await post({ stagePhoto: P, cast })).status).toBe(200);
     expect(promptSent()).toBe(base);
@@ -122,7 +130,7 @@ describe("POST /api/screen-test", () => {
     vi.mocked(generateOpenRouterImage).mockResolvedValue({ data: [{ b64_json: "R", media_type: "image/png" }] });
     await post({ image: IMG, prompt: "make it night", model: GEMINI });
     await post({ image: IMG, prompt: "make it night", model: "some/unpriced-model" });
-    expect(vi.mocked(saveScreenTest).mock.calls.map((c) => c[1])).toEqual([0.034, null]);
+    expect(vi.mocked(saveScreenTest).mock.calls.map((c) => c[2])).toEqual([0.034, null]);
   });
 
   it("returns a provider error as 502 and saves nothing", async () => {

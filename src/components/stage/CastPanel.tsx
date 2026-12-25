@@ -2,31 +2,31 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { loadCast, updateMember, type CastMember } from "@/lib/cast";
+import { loadCast, type CastMember } from "@/lib/cast";
 import { AddFromSheetForm } from "@/components/cast/AddFromSheet";
 
 /**
  * "+ Cast" popover on Stage: pick from the roster built at /audition to
- * assign a likeness to the selected mannequin. Assigning also copies the
- * mannequin's color-code onto the cast member's `stageColor` (cleared on
- * unassign) — that's what /screen-test reads to know
+ * assign a likeness to the selected mannequin. StageScene mirrors the
+ * mannequin's color-code onto the cast member's `stageColor` (see
+ * castColourPatches in stageCast.ts) — that's what /screen-test reads to know
  * which cast member goes in which mannequin's spot. Generating cast members
  * happens on /audition; "Add from sheet" (also on /audition) adds one whose
  * character sheet (and optional close-up) already exists, stored whole.
  */
 export function CastPanel({
+  projectId,
   open,
   onToggle,
   canAssign,
   assignedId,
-  mannequinColor,
   onAssign,
 }: {
+  projectId: string;
   open: boolean;
   onToggle: () => void;
   canAssign: boolean;
   assignedId: string | null;
-  mannequinColor: string;
   onAssign: (id: string | null) => void;
 }) {
   const [cast, setCast] = useState<CastMember[]>([]);
@@ -37,13 +37,15 @@ export function CastPanel({
     // Fetches /api/cast, so — same reasoning as Audition.tsx's own load — this
     // has to be an effect, not a lazy initializer or a render-time read.
     let cancelled = false;
-    loadCast().then((loaded) => {
-      if (!cancelled) setCast(loaded);
-    });
+    loadCast(projectId)
+      .then((loaded) => {
+        if (!cancelled) setCast(loaded);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, projectId]);
 
   return (
     <div className="relative">
@@ -69,11 +71,6 @@ export function CastPanel({
                     onClick={() => {
                       const nextId = isAssigned ? null : member.id;
                       onAssign(nextId);
-                      // Best-effort — a failed write here just means the
-                      // Screen Test won't see this assignment until
-                      // it's retried; the stage assignment itself (above)
-                      // already succeeded regardless.
-                      updateMember(member.id, { stageColor: nextId ? mannequinColor : null }).catch(() => {});
                     }}
                     className={`flex items-center gap-2 rounded-full border px-2 py-1.5 text-left transition-colors disabled:opacity-40 ${
                       isAssigned ? "border-accent bg-accent-soft" : "border-border hover:border-accent"

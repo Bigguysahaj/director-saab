@@ -1,9 +1,10 @@
 import "server-only";
-import { mkdir, readFile, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { dataRoot } from "./dataRoot";
 import { mediaStore, PROJECT_RE } from "./mediaStore";
 import type { Project } from "./projects";
+import { deleteProjectTakes } from "./takeIndex";
 import { writeJson } from "./writeJson";
 
 export { dataRoot };
@@ -34,6 +35,14 @@ function projectsPath(): string {
 export function projectDir(id: string): string {
   if (!PROJECT_RE.test(id)) throw new Error(`Invalid project id: ${id}`);
   return path.join(projectsRoot(), id);
+}
+
+/**
+ * The project's Screen Test folder. Default keeps the one from before screen
+ * tests were per project (.data/screen-test/), so its history carries over.
+ */
+export function screenTestDir(id: string): string {
+  return path.join(id === DEFAULT_PROJECT_ID ? dataRoot() : projectDir(id), "screen-test");
 }
 
 function slugify(name: string): string {
@@ -165,20 +174,10 @@ export async function deleteProject(id: string): Promise<ProjectsFile> {
   // the delete fails with the project untouched and can be retried.
   await mediaStore().deleteAll(id);
 
-  // Take logs are stored separately, with the project ID in take.json.
-  const takes = path.join(dataRoot(), "takes");
-  const entries = await readdir(takes, { withFileTypes: true }).catch((err: NodeJS.ErrnoException) => {
-    if (err.code === "ENOENT") return [];
-    throw err;
-  });
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const dir = path.join(takes, entry.name);
-    // Skip a missing or broken take.json rather than block the delete on it.
-    const take = await readFile(path.join(dir, "take.json"), "utf8").then(JSON.parse).catch(() => null);
-    if (take?.project === id) await rm(dir, { recursive: true, force: true });
-  }
+  // Take logs are stored separately, under .data/takes/.
+  await deleteProjectTakes(id);
   await rm(projectDir(id), { recursive: true, force: true });
+  await rm(screenTestDir(id), { recursive: true, force: true });
   let projects = file.projects.filter((p) => p.id !== id);
   if (!projects.length) {
     projects = [{ id: DEFAULT_PROJECT_ID, name: "Default", createdAt: Date.now() }];
