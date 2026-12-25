@@ -5,16 +5,20 @@ import { Audition } from "./Audition";
 const GEMINI = "google/gemini-3.1-flash-lite-image";
 const FLASH = "bytedance-seed/seedream-5-0-flash";
 type Member = { id: string; name: string; photo: string; shots: Record<string, { image: string; cost: number }>; stageColor: null; sheet: string; closeup: string; candidates: string[] };
+let sheetResponse: { body: unknown; status: number };
 let sheetBodies: { model?: string }[];
 let editBodies: { image: string; prompt: string; model?: string }[];
 let patches: Record<string, unknown>[];
 let patchResponse: Member | null;
+let patchStatus: number;
 
 function setup(overrides: Partial<Member> = {}) {
+  sheetResponse = { body: { error: "stop here" }, status: 502 };
   sheetBodies = [];
   editBodies = [];
   patches = [];
   patchResponse = null;
+  patchStatus = 200;
   const member: Member = { id: "m1", name: "Ana", photo: "/photo.png", shots: {}, stageColor: null, sheet: "", closeup: "", candidates: [], ...overrides };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = String(input);
@@ -30,7 +34,7 @@ function setup(overrides: Partial<Member> = {}) {
     });
     if (url === "/api/character-sheet") {
       sheetBodies.push(JSON.parse(String(init?.body)));
-      return json({ error: "stop here" }, 502);
+      return json(sheetResponse.body, sheetResponse.status);
     }
     if (url === "/api/image-edit") {
       editBodies.push(JSON.parse(String(init?.body)));
@@ -38,7 +42,7 @@ function setup(overrides: Partial<Member> = {}) {
     }
     if (url.startsWith("/api/cast/m1") && init?.method === "PATCH") {
       patches.push(JSON.parse(String(init.body)));
-      return json(patchResponse ?? member);
+      return json(patchResponse ?? member, patchStatus);
     }
     // jsdom's FileReader only reads jsdom Blobs, not the ones Response.blob() makes.
     return { ok: true, blob: async () => new Blob(["P"], { type: "image/png" }) } as Response;
@@ -95,6 +99,30 @@ describe("Audition image model", () => {
     expect(link.getAttribute("href")).toBe("/front.png");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Audition sheet errors", () => {
+  const generate = () => screen.getByRole("button", { name: "Generate character sheet" }) as HTMLButtonElement;
+
+  it("shows the error when generating the sheet fails", async () => {
+    setup();
+    await picker();
+    fireEvent.click(generate());
+    expect((await screen.findByRole("alert")).textContent).toBe("stop here");
+    await waitFor(() => expect(generate().disabled).toBe(false));
+  });
+
+  it("clears the sheet error on the next try", async () => {
+    setup();
+    await picker();
+    fireEvent.click(generate());
+    await screen.findByRole("alert");
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    sheetResponse = { body: { image: "data:image/png;base64,GRID", cost: 0.03 }, status: 200 };
+    fireEvent.click(generate());
+    await waitFor(() => expect(sheetBodies).toHaveLength(2));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 
@@ -183,3 +211,52 @@ describe("Audition supplied sheet", () => {
   });
 });
 
+describe("Audition rename", () => {
+  const nameInput = async () => (await screen.findByDisplayValue("Ana")) as HTMLInputElement;
+  const typeBob = (input: HTMLInputElement) => {
+    input.focus();
+    for (const value of ["B", "Bo", "Bob"]) fireEvent.change(input, { target: { value } });
+  };
+  const renamed: Member = { id: "m1", name: "Bob", photo: "/photo.png", shots: {}, stageColor: null, sheet: "", closeup: "", candidates: [] };
+
+  it("typing a new name sends no save until the field loses focus", async () => {
+    setup();
+    patchResponse = renamed;
+    const input = await nameInput();
+    typeBob(input);
+    expect(input.value).toBe("Bob");
+    expect(patches).toEqual([]);
+    fireEvent.blur(input);
+    await waitFor(() => expect(patches).toEqual([{ name: "Bob" }]));
+    expect(input.value).toBe("Bob");
+  });
+
+  it("leaving the name unchanged sends no save", async () => {
+    setup();
+    const input = await nameInput();
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(patches).toEqual([]);
+  });
+
+  it("shows an error when the rename fails", async () => {
+    setup();
+    patchStatus = 404;
+    const input = await nameInput();
+    typeBob(input);
+    fireEvent.blur(input);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+
+  it("Enter saves the name once", async () => {
+    setup();
+    patchResponse = renamed;
+    const input = await nameInput();
+    typeBob(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(patches).toEqual([{ name: "Bob" }]);
+    expect(document.activeElement).not.toBe(input);
+  });
+});

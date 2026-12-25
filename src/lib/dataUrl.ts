@@ -14,6 +14,7 @@ const MIME_BY_EXT: Record<string, string> = {
 
 const EXT_BY_MIME: Record<string, string> = {
   ...Object.fromEntries(Object.entries(MIME_BY_EXT).map(([ext, mime]) => [mime, ext])),
+  "image/jpg": "jpg",
   "audio/mp3": "mp3",
   "audio/x-wav": "wav",
   "audio/wave": "wav",

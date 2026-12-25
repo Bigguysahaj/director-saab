@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { loadCast, urlToDataUrl, type CastMember } from "@/lib/cast";
+import { tokenRates } from "@/lib/models";
 import type { GenerateTakeRequest, VideoModel } from "@/lib/types";
 import { stageSpecForClip, type StageSpec } from "@/lib/stageSnapshots";
 import { buildInputReferences, estimateVideoCost, resolutionSize } from "@/lib/videoReference";
@@ -102,11 +103,13 @@ const FIELD = "rounded-sm border border-border bg-bg-panel px-2 py-1 text-xs tex
 export function SendTake({
   models,
   disabled,
+  projectId,
   onSubmit,
 }: {
   // Already filtered to models that accept a video reference.
   models: VideoModel[];
   disabled?: boolean;
+  projectId?: string;
   onSubmit: (body: GenerateTakeRequest, take: SubmittedTake) => void;
 }) {
   const [video, setVideo] = useState<Media | null>(null);
@@ -217,14 +220,15 @@ export function SendTake({
   }
 
   const size = activeResolution ? resolutionSize(activeResolution, aspectRatio) : null;
+  const { rate, videoInputRate } = model ? tokenRates(model, activeResolution) : {};
   const cost =
-    size && activeDuration && video && model?.token_rate !== undefined && model.video_input_token_rate !== undefined
+    size && activeDuration && video && rate !== undefined && videoInputRate !== undefined
       ? estimateVideoCost({
           ...size,
           outputSeconds: activeDuration,
           referenceVideoSeconds: video.seconds,
-          rate: model.token_rate,
-          videoInputRate: model.video_input_token_rate,
+          rate,
+          videoInputRate,
         })
       : null;
 
@@ -244,7 +248,7 @@ export function SendTake({
               className="text-[11px] text-fg-dim"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                setStageSpec(file ? stageSpecForClip(localStorage, file.name) : null);
+                setStageSpec(file ? stageSpecForClip(localStorage, file.name, projectId) : null);
                 if (!file) return setVideo(null);
                 pick(() => loadMedia(file, "video"), setVideo);
               }}

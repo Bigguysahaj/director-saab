@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,6 +44,20 @@ describe("castStore shot model", () => {
 });
 
 const png = (text: string) => `data:image/png;base64,${Buffer.from(text).toString("base64")}`;
+
+describe("castStore shot files", () => {
+  it("new shots remove old shot files they replace", async () => {
+    const { activeId } = await listProjects();
+    const member = await createMember(activeId, "Ana");
+    const jpeg = `data:image/jpeg;base64,${Buffer.from("new").toString("base64")}`;
+    await updateMember(activeId, member.id, {
+      shots: { a: { image: png("a"), cost: 0 }, b: { image: png("b"), cost: 0 } },
+    });
+    await updateMember(activeId, member.id, { shots: { a: { image: jpeg, cost: 0 } } });
+    expect(await readdir(path.join(projectDir(activeId), "cast", member.id))).toEqual(["a.jpg"]);
+    expect((await readMemberFile(activeId, member.id, "a.jpg")).toString()).toBe("new");
+  });
+});
 
 describe("castStore candidate sheets", () => {
   async function sheetMember() {
