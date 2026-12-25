@@ -37,10 +37,24 @@ describe("POST /api/image-edit", () => {
   });
 
   it("rejects bad input", async () => {
-    for (const b of [{ prompt: "x" }, { image, prompt: "" }, { image, prompt: "x", model: "" }, { image, prompt: "x", model: 42 }]) {
+    for (const b of [{ prompt: "x" }, { image, prompt: "" }, { image, prompt: "  \n" }, { image, prompt: "x", model: "" }, { image, prompt: "x", model: 42 }]) {
       expect((await post(b)).status).toBe(400);
     }
     expect(generateImage).not.toHaveBeenCalled();
+  });
+
+  it("returns 502 when the provider sends back no image", async () => {
+    vi.mocked(generateImage).mockResolvedValue({ data: [] });
+    const res = await post({ image, prompt: "x" });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "No image returned" });
+  });
+
+  it("reports a free call as 0 and an unpriced model as null", async () => {
+    vi.mocked(generateImage).mockResolvedValue({ ...result, usage: { cost: 0 } });
+    expect(await (await post({ image, prompt: "x" })).json()).toMatchObject({ cost: 0 });
+    vi.mocked(generateImage).mockResolvedValue(result);
+    expect(await (await post({ image, prompt: "x", model: "some/unpriced" })).json()).toMatchObject({ cost: null });
   });
 
   it("returns a provider error as 502", async () => {

@@ -12,6 +12,34 @@ describe("normalizeModel video reference support", () => {
   });
 });
 
+describe("normalizeModel catalog fields", () => {
+  it("trusts the catalog's reference types over the model id, even an empty list", () => {
+    const supports = (id: string, supported_input_reference_types: string[]) =>
+      normalizeModel({ id, supported_input_reference_types }).supports_video_reference;
+    expect(supports("minimax/hailuo-3-max", ["image", "video"])).toBe(true);
+    expect(supports("bytedance/seedance-2.0", ["image"])).toBe(false);
+    expect(supports("bytedance/seedance-2.0", [])).toBe(false);
+  });
+
+  it("reads support from either a flag or a list, and an empty list as no", () => {
+    expect(normalizeModel({
+      id: "example/clip",
+      supports_generate_audio: true,
+      supported_frame_images: ["first_frame"],
+      supported_input_references: [],
+      supports_seed: false,
+    })).toMatchObject({ supports_audio: true, supports_frame_images: true, supports_input_references: false, supports_seed: false });
+  });
+
+  it("shows the cheapest per-second price in dollars, reading cents_ keys as cents", () => {
+    const model = normalizeModel({
+      id: "example/new-video",
+      pricing_skus: { cents_per_second: "15", output_per_second: "0.5", per_megapixel_second: "0.001", video_tokens: "0.0000035" },
+    });
+    expect(model.price_per_second).toBe(0.15);
+  });
+});
+
 describe("normalizeModel token rates", () => {
   // SKU names as the live OpenRouter catalog returned them on 2026-11-16.
   it("splits the plain rate from the video-input rate", () => {
@@ -21,6 +49,22 @@ describe("normalizeModel token rates", () => {
     });
     expect(model.token_rate).toBe(0.0000035);
     expect(model.video_input_token_rate).toBe(0.0000021);
+  });
+
+  it("reads a per-million rate as dollars per million tokens", () => {
+    const model = normalizeModel({
+      id: "bytedance/seedance-2.0-mini",
+      pricing_skus: { video_tokens_per_million: "3.5", video_tokens_with_video_input: "2.1" },
+    });
+    expect(model.token_rate).toBeCloseTo(0.0000035, 12);
+    expect(model.video_input_token_rate).toBeCloseTo(0.0000021, 12);
+  });
+
+  it("leaves the rate unknown, not free, when the catalog's price is zero, negative or not a number", () => {
+    for (const price of ["0", "-0.0001", "nope"]) {
+      const model = normalizeModel({ id: "bytedance/seedance-2.0-mini", pricing_skus: { video_tokens: price } });
+      expect(tokenRates(model, "720p").rate, price).toBeUndefined();
+    }
   });
 
   // Live seedance-2.0 SKUs: 4K is cheaper per token than the base rate, 1080p dearer.

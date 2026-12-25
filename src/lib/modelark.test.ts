@@ -50,6 +50,32 @@ describe("ModelArk image generation", () => {
     });
   });
 
+  it("doesn't call Ark for a model with no known price or a reference that isn't an image", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(generateImage({ ...request, model: "modelark/not-a-model" })).rejects.toThrow("Unknown ModelArk image model");
+    await expect(generateImage({
+      ...request,
+      input_references: [{ type: "video_url", video_url: { url: "https://cdn.example.com/clip.mp4" } }],
+    })).rejects.toThrow("image references only");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["dola-seedream-5-0-pro-260628", "2000x1300", 0.045], // exactly 2.6 megapixels
+    ["dola-seedream-5-0-pro-260628", "2000x1301", 0.09],
+    ["dola-seedream-5-0-pro-260628", "2K", 0.045], // a size with no pixel count
+    ["seedream-4-5-251128", "4096x4096", 0.04], // only Pro costs more when large
+  ])("prices %s at %s as $%d", async (model, size, cost) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: [{ b64_json: "AAA", size }] })));
+    expect((await generateImage({ ...request, model: `modelark/${model}` })).usage?.cost).toBe(cost);
+  });
+
+  it("gives the status when Ark's reply isn't JSON", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bad gateway", { status: 502 })));
+    await expect(generateImage(request)).rejects.toThrow("(502): invalid response");
+  });
+
   it.each([200, 400])("surfaces Ark error codes on HTTP %i", async (status) => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({
       error: { code: "InputImageSensitiveContentDetected", message: "image rejected" },

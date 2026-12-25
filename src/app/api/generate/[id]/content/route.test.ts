@@ -45,6 +45,23 @@ describe("GET /api/generate/[id]/content", () => {
     expect(fetchVideoContent).toHaveBeenCalledWith("job-2", 0);
   });
 
+  it("fetches a later clip from OpenRouter instead of serving the saved first one", async () => {
+    await logSubmittedTake({ id: "job-1", request: { model: "m", prompt: "p" }, project: "default" });
+    await recordTakeResult("job-1", { status: "completed" }, async () => new Response("saved"));
+    vi.mocked(fetchVideoContent).mockResolvedValue(new Response("clip 3", { headers: { "content-type": "video/webm" } }));
+    const res = await get("job-1", "2");
+    expect(fetchVideoContent).toHaveBeenCalledWith("job-1", 2);
+    expect(res.headers.get("content-type")).toBe("video/webm");
+    expect(await res.text()).toBe("clip 3");
+  });
+
+  it("returns 502 with the reason when OpenRouter no longer has the video", async () => {
+    vi.mocked(fetchVideoContent).mockRejectedValue(new Error("OpenRouter content fetch failed (404)"));
+    const res = await get("job-2", "0");
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toContain("404");
+  });
+
   it("rejects a bad index", async () => {
     for (const index of ["abc", "-1"]) expect((await get("job-1", index)).status, index).toBe(400);
     expect(fetchVideoContent).not.toHaveBeenCalled();

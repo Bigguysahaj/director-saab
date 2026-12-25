@@ -44,4 +44,9 @@ describe("useGeneration polling", () => {
     expect(onSettled).toHaveBeenCalledOnce();
     expect(polled).toBeLessThan(10);
   });
+
+  it("gives a failed take a reason even when the provider sends none", async () => {
+    const { state } = await run([poll("failed")]);
+    expect(state).toMatchObject({ status: "failed", error: "Generation did not complete", videoUrl: null });
+  });
 });
