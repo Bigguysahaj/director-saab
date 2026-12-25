@@ -133,6 +133,16 @@ export async function readTake(id: string): Promise<LoggedTake> {
   return JSON.parse(await readFile(path.join(takeDir(id), "take.json"), "utf-8")) as LoggedTake;
 }
 
+/** The take's saved video, or null when there isn't one (or no such take). */
+export async function readTakeOutput(id: string): Promise<{ filename: string; video: Buffer } | null> {
+  try {
+    const { output } = await readTake(id);
+    return output ? { filename: output, video: await readFile(path.join(takeDir(id), output)) } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function writeTake(take: LoggedTake): Promise<void> {
   await writeJson(path.join(takeDir(take.id), "take.json"), take);
 }
