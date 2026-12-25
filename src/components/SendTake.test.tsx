@@ -188,6 +188,95 @@ describe("SendTake reference images", () => {
   });
 });
 
+describe("SendTake files and billed length", () => {
+  const priced: VideoModel = { ...model, supported_durations: [4, 5, 8] };
+
+  /** Renders the panel and picks a video whose browser-reported length is `duration()`. */
+  function pickClip(duration: () => number, onSubmit = vi.fn()) {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("[]"));
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:take");
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockImplementation(duration);
+    vi.spyOn(HTMLMediaElement.prototype, "src", "set").mockImplementation(function (this: HTMLMediaElement) {
+      queueMicrotask(() => fireEvent.loadedMetadata(this));
+    });
+    render(<SendTake models={[priced]} onSubmit={onSubmit} />);
+    fireEvent.change(screen.getByLabelText("Take video"), {
+      target: { files: [new File(["V"], "take.mp4", { type: "video/mp4" })] },
+    });
+    return onSubmit;
+  }
+
+  async function previewAndConfirm() {
+    const preview = screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement;
+    await waitFor(() => expect(preview.disabled).toBe(false));
+    fireEvent.click(preview);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm & generate" }));
+  }
+
+  it.each([[4.4, 4], [4.6, 5]])("bills a %s s clip as %s s", async (seconds, billed) => {
+    const onSubmit = pickClip(() => seconds);
+    await previewAndConfirm();
+    expect(onSubmit.mock.calls[0][0].duration).toBe(billed);
+  });
+
+  it("finds the real length of a recording that reports Infinity", async () => {
+    let seconds = Infinity;
+    vi.spyOn(HTMLMediaElement.prototype, "currentTime", "set").mockImplementation(function (this: HTMLMediaElement) {
+      seconds = 4.2;
+      queueMicrotask(() => fireEvent.timeUpdate(this));
+    });
+    const onSubmit = pickClip(() => seconds);
+    await previewAndConfirm();
+    expect(onSubmit.mock.calls[0][0].duration).toBe(4);
+  });
+
+  it("shows an error and blocks Preview when the clip's length can't be read", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("[]"));
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:take");
+    vi.spyOn(HTMLMediaElement.prototype, "src", "set").mockImplementation(function (this: HTMLMediaElement) {
+      queueMicrotask(() => fireEvent.error(this));
+    });
+    render(<SendTake models={[priced]} onSubmit={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("Take video"), {
+      target: { files: [new File(["V"], "take.mp4", { type: "video/mp4" })] },
+    });
+    expect((await screen.findByRole("alert")).textContent).toMatch(/video file's length/i);
+    expect((screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("takes images the browser gave no type, and skips files that aren't images", async () => {
+    const input = setup();
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["H"], "face.HEIC", { type: "" }),
+          new File(["T"], "notes.txt", { type: "" }),
+          new File(["P"], "photo.png", { type: "application/pdf" }),
+          new File(["J"], "still.JPEG", { type: "" }),
+        ],
+      },
+    });
+    await waitFor(() => expect(screen.getAllByRole("img")).toHaveLength(2));
+    expect(screen.getByRole("img", { name: "@Image1" }).getAttribute("src")).toContain("SA==");
+    expect(screen.getByRole("img", { name: "@Image2" }).getAttribute("src")).toContain("Sg==");
+  });
+
+  it("names the voice line in the default prompt", async () => {
+    setup();
+    const prompt = screen.getByLabelText("Take prompt") as HTMLTextAreaElement;
+    expect(prompt.value).not.toContain("@Audio1");
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:audio");
+    vi.spyOn(HTMLMediaElement.prototype, "duration", "get").mockReturnValue(3);
+    vi.spyOn(HTMLMediaElement.prototype, "src", "set").mockImplementation(function (this: HTMLMediaElement) {
+      queueMicrotask(() => fireEvent.loadedMetadata(this));
+    });
+    fireEvent.change(screen.getByLabelText("Voice line"), {
+      target: { files: [new File(["A"], "line.mp3", { type: "audio/mpeg" })] },
+    });
+    await waitFor(() => expect(prompt.value).toContain("@Audio1"));
+  });
+});
+
 describe("SendTake cast image ticks", () => {
   it("attaches a ticked candidate after the sheets, with uploads after it", async () => {
     const onSubmit = vi.fn();

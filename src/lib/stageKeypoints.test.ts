@@ -73,4 +73,12 @@ describe("projectStageKeypoints", () => {
     expect(segmentDistance(v(0, 0, 0), v(1, 0, 0), v(0.5, -1, 0.5), v(0.5, 1, 0.5))).toBeCloseTo(0.5);
     expect(segmentDistance(v(0, 0, 0), v(0, 0, 0), v(3, 4, 0), v(3, 4, 0))).toBeCloseTo(5);
   });
+
+  it("measures from the ends of a limb, not the line past them", () => {
+    const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    expect(segmentDistance(v(0, 0, 0), v(1, 0, 0), v(2, 1, 0), v(2, 2, 0))).toBeCloseTo(Math.SQRT2);
+    expect(segmentDistance(v(0, 0, 0), v(1, 0, 0), v(2, 2, 0), v(2, 1, 0))).toBeCloseTo(Math.SQRT2);
+    expect(segmentDistance(v(0, 0, 0), v(1, 0, 0), v(2, 1, 0), v(3, 1, 0))).toBeCloseTo(Math.SQRT2);
+    expect(segmentDistance(v(0, 0, 0), v(0, 0, 0), v(1, 0, 0), v(2, 0, 0))).toBeCloseTo(1);
+  });
 });
