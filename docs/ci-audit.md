@@ -69,9 +69,9 @@ The 5 s wait was raised to 15 s in #176. Only three runs have finished since, al
 
 CI retries a failed browser test once and stays green if the retry passes, so flaky tests are easy to miss. Search the E2E log for "flaky" when a run is slow.
 
-## Suggested test rules
+## Test rules
 
-For the owner to accept or change. If accepted, a short version goes in `AGENTS.md`.
+Accepted by the owner. They are also in `AGENTS.md`.
 
 1. **A bug fix adds one test**, at the cheapest level that shows the bug.
 2. **A feature tests what the user can see or lose**, not how the code is arranged.
