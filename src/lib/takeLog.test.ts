@@ -245,6 +245,18 @@ describe("takeLog", () => {
     expect(await readdir(root)).not.toContain("outside.png");
   });
 
+  it("refuses an unknown reference type", async () => {
+    await expect(logSubmittedTake({
+      id: "job-bad-ref",
+      request: {
+        model: "m",
+        prompt: "p",
+        input_references: [{ type: "model_url", image_url: { url: `data:image/png;base64,${b64("x")}` } } as never],
+      },
+    })).rejects.toThrow(/invalid reference type/i);
+    expect(await readdir(takeDir("job-bad-ref"))).toEqual([]);
+  });
+
   it("numbers the next take when a sibling take.json cannot be read", async () => {
     await mkdir(path.join(root, "takes", "broken"), { recursive: true });
     await writeFile(path.join(root, "takes", "broken", "take.json"), "{");

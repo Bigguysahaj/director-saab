@@ -94,6 +94,37 @@ describe("POST /api/generate", () => {
     expect(error).toHaveBeenCalledWith(expect.stringContaining("job-1"), expect.any(Error));
   });
 
+  it("refuses an unknown frame or reference type before anything is uploaded or sent", async () => {
+    vi.stubEnv("PUBLIC_MEDIA_BASE_URL", "https://director.example.ngrok.app");
+    const url = `data:image/png;base64,${b64("x")}`;
+    for (const [bad, field] of [
+      [{ frame_images: [{ type: "image_url", frame_type: "middle_frame", image_url: { url } }] }, "frame_type"],
+      [{ input_references: [{ type: "model_url", image_url: { url } }] }, "input_references"],
+      [{ input_references: [{ type: "video_url" }] }, "video_url"],
+    ] as const) {
+      const res = await post({ model: "m", prompt: "a dog", ...bad });
+      expect(res.status, field).toBe(400);
+      expect((await res.json()).error).toContain(field);
+    }
+    expect(createVideoJob).not.toHaveBeenCalled();
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("sends and logs every valid frame and reference type", async () => {
+    vi.stubEnv("PUBLIC_MEDIA_BASE_URL", "https://director.example.ngrok.app");
+    const frame = (frame_type: "first_frame" | "last_frame") =>
+      ({ type: "image_url", frame_type, image_url: { url: `data:image/png;base64,${b64(frame_type)}` } }) as const;
+    const references = body.input_references!.slice(0, 3);
+    const res = await post({ ...body, input_references: references, frame_images: [frame("first_frame"), frame("last_frame")] });
+    expect(res.status).toBe(202);
+    const sent = vi.mocked(createVideoJob).mock.calls[0][0];
+    expect(sent.input_references!.map((r) => r.type)).toEqual(["video_url", "image_url", "audio_url"]);
+    expect(sent.frame_images!.map((f) => f.frame_type)).toEqual(["first_frame", "last_frame"]);
+    const take = await readTake("job-1");
+    expect(take.references).toHaveLength(3);
+    expect(take.frameImages).toHaveLength(2);
+  });
+
   it("sends only https references to OpenRouter", async () => {
     vi.stubEnv("PUBLIC_MEDIA_BASE_URL", "https://director.example.ngrok.app");
     const res = await post(body);
