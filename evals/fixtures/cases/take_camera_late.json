@@ -1,0 +1,39 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "The move starts 8 frames late.",
+  "clips": [
+    {
+      "name": "pan 8 frames late",
+      "move": "pan",
+      "damage": {
+        "late_frames": 8
+      },
+      "expect": {
+        "camera_late": "fail"
+      },
+      "expect_value": {
+        "camera_late": [
+          7,
+          9
+        ]
+      }
+    },
+    {
+      "name": "push 8 frames late",
+      "move": "push",
+      "damage": {
+        "late_frames": 8
+      },
+      "expect": {
+        "camera_late": "fail"
+      },
+      "expect_value": {
+        "camera_late": [
+          7,
+          9
+        ]
+      }
+    }
+  ]
+}

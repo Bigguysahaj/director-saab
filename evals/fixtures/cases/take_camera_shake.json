@@ -1,0 +1,18 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "2 px of random shake on a smooth pan.",
+  "clips": [
+    {
+      "name": "shaky pan",
+      "move": "pan",
+      "damage": {
+        "shake_px": 2
+      },
+      "expect": {
+        "camera_shake": "fail",
+        "camera_amount": "pass"
+      }
+    }
+  ]
+}

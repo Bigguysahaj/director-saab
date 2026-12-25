@@ -1,0 +1,21 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "The stage puts Cast 2 0.2 of the frame width away.",
+  "clips": [
+    {
+      "name": "Cast 2 off the mark",
+      "move": "pan",
+      "stage_moved": {
+        "cast-2": -0.2
+      },
+      "expect": {
+        "marks": "fail",
+        "people": "pass"
+      },
+      "expect_who": {
+        "marks": "Cast 2"
+      }
+    }
+  ]
+}

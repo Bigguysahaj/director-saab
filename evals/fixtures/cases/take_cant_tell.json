@@ -1,0 +1,51 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "What can't be measured is never a pass.",
+  "clips": [
+    {
+      "name": "faces too small",
+      "move": "pan",
+      "size": [
+        256,
+        144
+      ],
+      "expect": {
+        "identity": "can't tell"
+      }
+    },
+    {
+      "name": "blank wall",
+      "move": "pan",
+      "blank": true,
+      "expect": {
+        "camera_amount": "can't tell",
+        "camera_late": "can't tell",
+        "camera_shake": "can't tell",
+        "grade": "can't tell",
+        "wardrobe": "can't tell",
+        "identity": "can't tell",
+        "marks": "can't tell"
+      }
+    },
+    {
+      "name": "dress out of view",
+      "move": "faces",
+      "expect": {
+        "wardrobe": "can't tell"
+      }
+    },
+    {
+      "name": "no stage data",
+      "move": "pan",
+      "no_stage": true,
+      "expect": {
+        "camera_amount": "can't tell",
+        "camera_late": "can't tell",
+        "camera_shake": "can't tell",
+        "people": "can't tell",
+        "marks": "can't tell"
+      }
+    }
+  ]
+}

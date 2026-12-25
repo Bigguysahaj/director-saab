@@ -1,0 +1,21 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "Only the dress shifts hue, by 16 degrees.",
+  "clips": [
+    {
+      "name": "dress shifts hue",
+      "move": "pan",
+      "damage": {
+        "dress_hue": 16
+      },
+      "expect": {
+        "grade": "pass",
+        "wardrobe": "fail"
+      },
+      "expect_who": {
+        "wardrobe": "Cast 2"
+      }
+    }
+  ]
+}

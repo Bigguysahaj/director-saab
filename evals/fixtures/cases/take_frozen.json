@@ -1,0 +1,34 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "A frozen take can't win.",
+  "clips": [
+    {
+      "name": "one frame repeated",
+      "move": "pan",
+      "damage": {
+        "one_frame": true
+      },
+      "expect": {
+        "frozen": "fail",
+        "camera_amount": "fail",
+        "grade": "can't tell",
+        "wardrobe": "can't tell",
+        "identity": "can't tell"
+      }
+    },
+    {
+      "name": "freezes for 12 frames",
+      "move": "pan",
+      "damage": {
+        "freeze": [
+          18,
+          12
+        ]
+      },
+      "expect": {
+        "frozen": "fail"
+      }
+    }
+  ]
+}

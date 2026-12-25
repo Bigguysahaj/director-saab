@@ -1,0 +1,41 @@
+{
+  "kind": "take",
+  "provenance": "SYNTHETIC clip, built at run time by fixtures/make_take_clips.py from the REAL output still.",
+  "description": "The whole picture changes: grade fails, wardrobe doesn't.",
+  "clips": [
+    {
+      "name": "0.5 stop darker",
+      "move": "pan",
+      "damage": {
+        "darker_stops": 0.5
+      },
+      "expect": {
+        "grade": "fail",
+        "wardrobe": "pass"
+      },
+      "expect_worst_frame": {
+        "grade": [
+          36,
+          47
+        ]
+      }
+    },
+    {
+      "name": "12% warmer",
+      "move": "pan",
+      "damage": {
+        "warmer": 0.12
+      },
+      "expect": {
+        "grade": "fail",
+        "wardrobe": "pass"
+      },
+      "expect_worst_frame": {
+        "grade": [
+          36,
+          47
+        ]
+      }
+    }
+  ]
+}
