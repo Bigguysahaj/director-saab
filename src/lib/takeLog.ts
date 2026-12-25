@@ -207,7 +207,8 @@ export async function recordTakeResult(
   }
   await updateTake(id, {
     status: result.status,
-    cost: result.cost ?? take.cost,
+    // Left alone when unknown: another poll may have saved it during the copy.
+    ...(result.cost !== undefined && { cost: result.cost }),
     error: result.error ?? null,
     output,
   });

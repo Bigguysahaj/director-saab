@@ -3,6 +3,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { parseDataUrl } from "./dataUrl";
+import { inTurn } from "./inTurn";
 import { isR2Key, mediaStore, r2Url } from "./mediaStore";
 import { writeJson } from "./writeJson";
 import { projectDir, resolveProjectId } from "./projectStore";
@@ -97,7 +98,6 @@ async function removeMemberFile(projectId: string, id: string, file: string): Pr
 }
 
 export async function createMember(projectId: string, name: string): Promise<StoredCastMember> {
-  const roster = await readRoster(projectId);
   const member: StoredCastMember = {
     id: `cast-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
     name,
@@ -105,50 +105,77 @@ export async function createMember(projectId: string, name: string): Promise<Sto
     shots: {},
     stageColor: null,
   };
-  await writeRoster(projectId, [...roster, member]);
+  await inTurn(rosterPath(projectId), async () => writeRoster(projectId, [...(await readRoster(projectId)), member]));
   return member;
+}
+
+type MemberPatch = {
+  name?: string;
+  photoDataUrl?: string;
+  shots?: Record<string, { image: string; cost: number; model?: string }>;
+  stageColor?: string | null;
+  sheetDataUrl?: string;
+  closeupDataUrl?: string;
+  addCandidateDataUrl?: string;
+  promoteCandidate?: string;
+  deleteCandidate?: string;
+};
+
+type SavedImages = { photo?: string; shots?: Record<string, StoredShot>; sheet?: string; closeup?: string; candidate?: string };
+
+/** Saves the patch's images. Each one is added to `written` as it's saved, so a failure can be cleaned up. */
+async function savePatchImages(projectId: string, id: string, patch: MemberPatch, written: string[] = []): Promise<SavedImages> {
+  const save = async (baseName: string, dataUrl: string) => {
+    const file = await saveMemberImage(projectId, id, baseName, dataUrl);
+    written.push(file);
+    return file;
+  };
+  const saved: SavedImages = {};
+  if (patch.photoDataUrl !== undefined) saved.photo = await save("photo", patch.photoDataUrl);
+  if (patch.shots) {
+    saved.shots = {};
+    for (const [shotId, shot] of Object.entries(patch.shots)) {
+      saved.shots[shotId] = { file: await save(shotId, shot.image), cost: shot.cost, model: shot.model };
+    }
+  }
+  if (patch.sheetDataUrl !== undefined) saved.sheet = await save("sheet", patch.sheetDataUrl);
+  if (patch.closeupDataUrl !== undefined) saved.closeup = await save("closeup", patch.closeupDataUrl);
+  if (patch.addCandidateDataUrl !== undefined) saved.candidate = await save(`candidate-${randomUUID()}`, patch.addCandidateDataUrl);
+  return saved;
 }
 
 /**
  * Setting a new photo clears any previously generated shots — they were
  * generated from the old photo, so they'd no longer match.
  */
-export async function updateMember(
-  projectId: string,
-  id: string,
-  patch: {
-    name?: string;
-    photoDataUrl?: string;
-    shots?: Record<string, { image: string; cost: number; model?: string }>;
-    stageColor?: string | null;
-    sheetDataUrl?: string;
-    closeupDataUrl?: string;
-    addCandidateDataUrl?: string;
-    promoteCandidate?: string;
-    deleteCandidate?: string;
+export async function updateMember(projectId: string, id: string, patch: MemberPatch): Promise<StoredCastMember> {
+  const hasImages = [patch.photoDataUrl, patch.shots, patch.sheetDataUrl, patch.closeupDataUrl, patch.addCandidateDataUrl].some((v) => v !== undefined);
+  if (!hasImages || !mediaStore().r2) {
+    // Disk filenames are reused, so writing them waits its turn too.
+    return inTurn(rosterPath(projectId), () => applyPatch(projectId, id, patch, () => savePatchImages(projectId, id, patch)));
   }
-): Promise<StoredCastMember> {
+  // An upload can take seconds, so it runs before this change's turn. The
+  // roster is read after it, which keeps edits made in the meantime.
+  if (!(await readRoster(projectId)).some((m) => m.id === id)) throw new CastMemberNotFoundError(id);
+  const written: string[] = [];
+  try {
+    const saved = await savePatchImages(projectId, id, patch, written);
+    return await inTurn(rosterPath(projectId), () => applyPatch(projectId, id, patch, async () => saved));
+  } catch (err) {
+    // The roster never got these, and they're public by link.
+    await Promise.allSettled(written.map((key) => mediaStore().delete(key)));
+    throw err;
+  }
+}
+
+/** Reads the roster, changes only what the patch names, and writes it back. Call it inside inTurn. */
+async function applyPatch(projectId: string, id: string, patch: MemberPatch, images: () => Promise<SavedImages>): Promise<StoredCastMember> {
   const roster = await readRoster(projectId);
   const idx = roster.findIndex((m) => m.id === id);
   if (idx === -1) throw new CastMemberNotFoundError(id);
   const member = { ...roster[idx] };
 
   if (patch.name !== undefined) member.name = patch.name;
-
-  if (patch.photoDataUrl !== undefined) {
-    member.photo = await saveMemberImage(projectId, id, "photo", patch.photoDataUrl);
-    // Old shots were generated from the photo being replaced.
-    member.shots = {};
-  }
-
-  if (patch.shots) {
-    const shots: Record<string, StoredShot> = {};
-    for (const [shotId, shot] of Object.entries(patch.shots)) {
-      shots[shotId] = { file: await saveMemberImage(projectId, id, shotId, shot.image), cost: shot.cost, model: shot.model };
-    }
-    member.shots = shots;
-  }
-
   if (patch.stageColor !== undefined) member.stageColor = patch.stageColor;
 
   const dir = memberDir(projectId, id);
@@ -172,14 +199,16 @@ export async function updateMember(
     }
   }
 
-  for (const key of ["sheet", "closeup"] as const) {
-    const dataUrl = patch[`${key}DataUrl`];
-    if (dataUrl !== undefined) member[key] = await saveMemberImage(projectId, id, key, dataUrl);
+  const saved = await images();
+  if (saved.photo) {
+    member.photo = saved.photo;
+    // Old shots were generated from the photo being replaced.
+    member.shots = {};
   }
-
-  if (patch.addCandidateDataUrl !== undefined) {
-    candidates.push(await saveMemberImage(projectId, id, `candidate-${randomUUID()}`, patch.addCandidateDataUrl));
-  }
+  if (saved.shots) member.shots = saved.shots;
+  if (saved.sheet) member.sheet = saved.sheet;
+  if (saved.closeup) member.closeup = saved.closeup;
+  if (saved.candidate) candidates.push(saved.candidate);
   if (patch.promoteCandidate !== undefined) {
     const promoted = findCandidate(patch.promoteCandidate);
     candidates = candidates.filter((f) => f !== promoted);
@@ -206,6 +235,11 @@ export async function updateMember(
 }
 
 export async function deleteMember(projectId: string, id: string): Promise<void> {
+  await inTurn(rosterPath(projectId), () => removeMember(projectId, id));
+}
+
+/** Call it inside inTurn. */
+async function removeMember(projectId: string, id: string): Promise<void> {
   const roster = await readRoster(projectId);
   // R2 images are public by link, so they go first: if R2 fails, the member
   // is still listed and the delete can be retried.
@@ -266,6 +300,15 @@ export async function transferMember(
   await resolveProjectId(sourceProjectId);
   await resolveProjectId(targetProjectId);
   if (sourceProjectId === targetProjectId) throw new Error("Choose a different destination project");
+  // Both rosters stay put until the copy is done. Always queued in the same
+  // order, so two transfers in opposite directions can't wait on each other.
+  const [first, second] = [rosterPath(sourceProjectId), rosterPath(targetProjectId)].sort();
+  return inTurn(first, () => inTurn(second, () => moveOrCopy(sourceProjectId, id, targetProjectId, mode)));
+}
+
+async function moveOrCopy(
+  sourceProjectId: string, id: string, targetProjectId: string, mode: "copy" | "move",
+): Promise<StoredCastMember> {
   const source = await readRoster(sourceProjectId);
   const member = source.find((m) => m.id === id);
   if (!member) throw new CastMemberNotFoundError(id);
@@ -295,6 +338,6 @@ export async function transferMember(
     await Promise.allSettled(filesOf(transferred).filter(isR2Key).map((key) => mediaStore().delete(key)));
     throw err;
   }
-  if (mode === "move") await deleteMember(sourceProjectId, id);
+  if (mode === "move") await removeMember(sourceProjectId, id);
   return transferred;
 }

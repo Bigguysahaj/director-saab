@@ -7,9 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("aws4fetch", async () => ({ AwsClient: (await import("./testR2")).AwsClient }));
 
-import { createMember, deleteMember, readMemberFile, readRoster, toClientMember, transferMember, updateMember } from "./castStore";
+import { CastMemberNotFoundError, createMember, deleteMember, readMemberFile, readRoster, toClientMember, transferMember, updateMember } from "./castStore";
 import { deleteProject, listProjects, projectDir } from "./projectStore";
-import { bucket, keysOf, mediaOnDisk, R2_PUBLIC, useR2 } from "./testR2";
+import { AwsClient, bucket, keysOf, mediaOnDisk, R2_PUBLIC, useR2 } from "./testR2";
 
 let root: string;
 
@@ -119,6 +119,29 @@ describe("castStore candidate sheets", () => {
 });
 
 describe("castStore with R2 set", () => {
+  let release = () => {};
+  // Also here, so a test that fails or times out never leaves an upload stuck.
+  afterEach(() => release());
+
+  /** Holds every upload (or other R2 `method`) until release(); resolves once `count` have started. */
+  function holdUploads(count: number, method = "PUT"): Promise<void> {
+    const realFetch = AwsClient.prototype.fetch;
+    const { promise: released, resolve } = Promise.withResolvers<void>();
+    const { promise: started, resolve: allStarted } = Promise.withResolvers<void>();
+    const spy = vi.spyOn(AwsClient.prototype, "fetch").mockImplementation(async function (this: AwsClient, url, init) {
+      if (init?.method === method) {
+        if (--count === 0) allStarted();
+        await released;
+      }
+      return realFetch.call(this, url, init);
+    });
+    release = () => {
+      spy.mockRestore();
+      resolve();
+    };
+    return started;
+  }
+
   async function member() {
     const { activeId } = await listProjects();
     return { projectId: activeId, id: (await createMember(activeId, "Ana")).id };
@@ -166,5 +189,81 @@ describe("castStore with R2 set", () => {
     expect([...bucket]).toEqual([[copy.photo, "face"]]);
     await deleteProject(other.id);
     expect(bucket.size).toBe(0);
+  });
+
+  it("a rename made while a photo uploads is kept, and so is the photo", async () => {
+    useR2();
+    const { projectId, id } = await member();
+    const started = holdUploads(1);
+    const upload = updateMember(projectId, id, { photoDataUrl: png("face") });
+    await started;
+    await updateMember(projectId, id, { name: "Bea" });
+    release();
+    await upload;
+
+    const [saved] = await readRoster(projectId);
+    expect(saved.name).toBe("Bea");
+    expect(bucket.get(saved.photo!)).toBe("face");
+  });
+
+  it("a sheet and a closeup uploaded at once are both kept", async () => {
+    useR2();
+    const { projectId, id } = await member();
+    const started = holdUploads(2);
+    const uploads = Promise.all([
+      updateMember(projectId, id, { sheetDataUrl: png("sheet") }),
+      updateMember(projectId, id, { closeupDataUrl: png("closeup") }),
+    ]);
+    await started;
+    release();
+    await uploads;
+
+    const [saved] = await readRoster(projectId);
+    expect([saved.sheet, saved.closeup].map((key) => key && bucket.get(key))).toEqual(["sheet", "closeup"]);
+    expect(bucket.size).toBe(2);
+  });
+
+  it("a member deleted while its photo uploads stays deleted and leaves no image in R2", async () => {
+    useR2();
+    const { projectId, id } = await member();
+    const started = holdUploads(1);
+    const upload = updateMember(projectId, id, { photoDataUrl: png("face") });
+    await started;
+    await deleteMember(projectId, id);
+    release();
+
+    await expect(upload).rejects.toThrow(CastMemberNotFoundError);
+    expect(await readRoster(projectId)).toEqual([]);
+    expect([...bucket]).toEqual([]);
+  });
+
+  it.each(["copy", "delete"] as const)("a member added during a slow %s is kept", async (action) => {
+    useR2();
+    const { projectId, id } = await member();
+    await updateMember(projectId, id, { photoDataUrl: png("face") });
+    const { createProject } = await import("./projectStore");
+    const roster = action === "copy" ? (await createProject("Other")).id : projectId;
+    const started = holdUploads(1, action === "copy" ? "PUT" : "DELETE");
+    const slow = action === "copy" ? transferMember(projectId, id, roster, "copy") : deleteMember(projectId, id);
+    await started;
+    const added = createMember(roster, "Bea");
+    // It may wait for the slow change; give it time to finish if it doesn't.
+    await Promise.race([added, new Promise((resolve) => setTimeout(resolve, 50))]);
+    release();
+    await Promise.all([slow, added]);
+
+    expect((await readRoster(roster)).map((m) => m.name)).toEqual(action === "copy" ? ["Ana", "Bea"] : ["Bea"]);
+  });
+
+  it("moves in opposite directions at once both finish", async () => {
+    useR2();
+    const { projectId, id } = await member();
+    const { createProject } = await import("./projectStore");
+    const other = (await createProject("Other")).id;
+    const bea = await createMember(other, "Bea");
+    await Promise.all([transferMember(projectId, id, other, "move"), transferMember(other, bea.id, projectId, "move")]);
+
+    expect((await readRoster(projectId)).map((m) => m.name)).toEqual(["Bea"]);
+    expect((await readRoster(other)).map((m) => m.name)).toEqual(["Ana"]);
   });
 });

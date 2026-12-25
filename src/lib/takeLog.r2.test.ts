@@ -66,4 +66,14 @@ describe("takeLog with R2 set", () => {
     });
     expect(await readTake("job-1")).toMatchObject({ kept: true, status: "completed" });
   });
+
+  it("a cost saved while the video copies isn't cleared by a result without one", async () => {
+    const { logSubmittedTake, readTake, recordTakeResult } = await import("./takeLog");
+    await logSubmittedTake({ id: "job-1", request, project: "film-a" });
+    await recordTakeResult("job-1", { status: "completed" }, async () => {
+      await recordTakeResult("job-1", { status: "in_progress", cost: 0.2 }, async () => new Response());
+      return new Response("video-out");
+    });
+    expect(await readTake("job-1")).toMatchObject({ cost: 0.2, status: "completed" });
+  });
 });
