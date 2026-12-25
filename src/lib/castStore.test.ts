@@ -5,9 +5,11 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("aws4fetch", async () => ({ AwsClient: (await import("./testR2")).AwsClient }));
 
-import { createMember, readMemberFile, readRoster, toClientMember, updateMember } from "./castStore";
-import { listProjects, projectDir } from "./projectStore";
+import { createMember, deleteMember, readMemberFile, readRoster, toClientMember, transferMember, updateMember } from "./castStore";
+import { deleteProject, listProjects, projectDir } from "./projectStore";
+import { bucket, keysOf, mediaOnDisk, R2_PUBLIC, useR2 } from "./testR2";
 
 let root: string;
 
@@ -116,3 +118,53 @@ describe("castStore candidate sheets", () => {
   });
 });
 
+describe("castStore with R2 set", () => {
+  async function member() {
+    const { activeId } = await listProjects();
+    return { projectId: activeId, id: (await createMember(activeId, "Ana")).id };
+  }
+
+  it("a new photo goes to R2 and not to disk", async () => {
+    useR2();
+    const { projectId, id } = await member();
+    await updateMember(projectId, id, { photoDataUrl: png("face") });
+
+    const [key] = keysOf("PUT");
+    expect(keysOf("PUT")).toHaveLength(1);
+    expect(key.startsWith(`${projectId}/cast/${id}/`)).toBe(true);
+    const [saved] = await readRoster(projectId);
+    expect(saved.photo).toBe(key);
+    expect(toClientMember(projectId, saved).photo).toBe(`${R2_PUBLIC}/${key}`);
+    expect(await mediaOnDisk(root)).toEqual([]);
+  });
+
+  it("replacing, promoting and deleting images leaves only the ones in use", async () => {
+    useR2();
+    const { projectId, id } = await member();
+    await updateMember(projectId, id, { photoDataUrl: png("p1"), sheetDataUrl: png("s1") });
+    await updateMember(projectId, id, { photoDataUrl: png("p2"), sheetDataUrl: png("s2") });
+    expect([...bucket.values()].sort()).toEqual(["p2", "s1", "s2"]); // s1 is kept as a candidate
+
+    // The page names a candidate by the last part of its URL.
+    const before = toClientMember(projectId, (await readRoster(projectId))[0]);
+    const m = await updateMember(projectId, id, { promoteCandidate: before.candidates[0].split("/").pop() });
+    expect(bucket.get(m.sheet!)).toBe("s1");
+    await updateMember(projectId, id, { deleteCandidate: m.candidates![0].split("/").pop() });
+    expect([...bucket.values()].sort()).toEqual(["p2", "s1"]);
+  });
+
+  it("copies a member's images to another project, and deleting one copy keeps the other", async () => {
+    useR2();
+    const { projectId, id } = await member();
+    await updateMember(projectId, id, { photoDataUrl: png("face") });
+    const { createProject } = await import("./projectStore");
+    const other = await createProject("Other");
+    const copy = await transferMember(projectId, id, other.id, "copy");
+    expect(copy.photo!.startsWith(`${other.id}/cast/${copy.id}/`)).toBe(true);
+
+    await deleteMember(projectId, id);
+    expect([...bucket]).toEqual([[copy.photo, "face"]]);
+    await deleteProject(other.id);
+    expect(bucket.size).toBe(0);
+  });
+});

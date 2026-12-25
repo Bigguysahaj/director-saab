@@ -5,10 +5,18 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("aws4fetch", async () => ({ AwsClient: (await import("@/lib/testR2")).AwsClient }));
+// Runs the work Next would do after the response, and lets a test wait for it.
+const later = vi.hoisted(() => [] as Promise<unknown>[]);
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: (work: () => Promise<unknown>) => { later.push(work()); },
+}));
 vi.mock("@/lib/openrouter", () => ({ fetchVideoContent: vi.fn() }));
 
 import { fetchVideoContent } from "@/lib/openrouter";
-import { logSubmittedTake, recordTakeResult } from "@/lib/takeLog";
+import { logSubmittedTake, readTake, recordTakeResult } from "@/lib/takeLog";
+import { bucket, R2_PUBLIC, useR2 } from "@/lib/testR2";
 import { GET } from "./route";
 
 let root: string;
@@ -48,5 +56,26 @@ describe("GET /api/generate/[id]/content", () => {
   it("rejects a bad index", async () => {
     for (const index of ["abc", "-1"]) expect((await get("job-1", index)).status, index).toBe(400);
     expect(fetchVideoContent).not.toHaveBeenCalled();
+  });
+});
+
+describe("GET /api/generate/[id]/content with R2 set", () => {
+  it("redirects to the saved R2 video", async () => {
+    useR2();
+    await logSubmittedTake({ id: "job-1", request: { model: "m", prompt: "p" }, project: "default" });
+    await recordTakeResult("job-1", { status: "completed" }, async () => new Response("saved"));
+    const res = await get("job-1", "0");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(`${R2_PUBLIC}/${(await readTake("job-1")).output}`);
+    expect(fetchVideoContent).not.toHaveBeenCalled();
+  });
+
+  it("streams upstream when the copy never finished, and copies it then", async () => {
+    useR2();
+    await logSubmittedTake({ id: "job-1", request: { model: "m", prompt: "p" }, project: "default" });
+    const res = await get("job-1", "0");
+    expect(await res.text()).toBe("upstream");
+    await Promise.all(later);
+    expect(bucket.get((await readTake("job-1")).output!)).toBe("upstream");
   });
 });

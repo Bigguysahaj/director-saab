@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 const store = vi.hoisted(() => ({ delete: vi.fn(), deleteAll: vi.fn() }));
-vi.mock("./mediaStore", () => ({ mediaStore: () => store }));
+vi.mock("./mediaStore", async (original) => ({ ...(await original<typeof import("./mediaStore")>()), mediaStore: () => store }));
 // Every path the store reads, so a test can check what it didn't read.
 const reads = vi.hoisted(() => [] as string[]);
 vi.mock("node:fs/promises", async (importOriginal) => {

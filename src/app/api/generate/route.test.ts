@@ -5,12 +5,15 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
+vi.mock("aws4fetch", async () => ({ AwsClient: (await import("@/lib/testR2")).AwsClient }));
 vi.mock("@/lib/openrouter", () => ({
   isConfigured: () => true,
   createVideoJob: vi.fn(async () => ({ id: "job-1", polling_url: "x", status: "pending" })),
 }));
 
 import { createVideoJob } from "@/lib/openrouter";
+import { readTake } from "@/lib/takeLog";
+import { keysOf, mediaOnDisk, R2_PUBLIC, useR2 } from "@/lib/testR2";
 import type { GenerateRequest } from "@/lib/types";
 import { POST } from "./route";
 
@@ -59,5 +62,17 @@ describe("POST /api/generate", () => {
     );
     expect(urls).toHaveLength(4);
     for (const url of urls) expect(url.startsWith("https://")).toBe(true);
+  });
+});
+
+describe("POST /api/generate with R2 set", () => {
+  it("stores each data reference once", async () => {
+    useR2();
+    const res = await post({ ...body, input_references: body.input_references!.slice(0, 2) });
+    expect(res.status).toBe(202);
+    const puts = keysOf("PUT");
+    expect(puts).toHaveLength(2);
+    expect((await readTake("job-1")).references.map((r) => r.file).sort()).toEqual(puts.map((key) => `${R2_PUBLIC}/${key}`).sort());
+    expect(await mediaOnDisk(root)).toEqual([]);
   });
 });
