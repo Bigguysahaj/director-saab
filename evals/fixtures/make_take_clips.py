@@ -140,9 +140,10 @@ def build(clip: dict, out: Path, seed: int = 1) -> tuple[Path, dict]:
         img = cv2.warpPerspective(img, m, (W, H), flags=cv2.INTER_AREA, borderMode=cv2.BORDER_REFLECT)
         if clip.get("blank"):
             img = np.full((H, W, 3), 150, np.float32)
-        img = darken(np.clip(img, 0, 255), dmg.get("darker_stops", 0) * ramp[i])
+        if "darker_stops" in dmg:
+            img = darken(np.clip(img, 0, 255), dmg["darker_stops"] * ramp[i])
         warm = dmg.get("warmer", 0) * ramp[i]
-        img = img * (1 - warm, 1, 1 + warm) + rng.normal(0, clip.get("grain", 2), (H, W, 1))
+        img = img * np.float32([1 - warm, 1, 1 + warm]) + clip.get("grain", 2) * rng.standard_normal((H, W, 1), np.float32)
         frames.append(np.clip(np.rint(img), 0, 255).astype(np.uint8))
     if dmg.get("one_frame"):
         frames = [frames[0]] * FRAMES

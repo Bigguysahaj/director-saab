@@ -23,7 +23,7 @@ sys.path.insert(0, str(EVALS))
 
 from director_eval import take_checks  # noqa: E402
 from director_eval.models import ensure_models  # noqa: E402
-from director_eval.take_report import report, to_text  # noqa: E402
+from director_eval.take_report import LABELS, cant_tell, report, to_text  # noqa: E402
 from director_eval.vision import Vision  # noqa: E402
 
 
@@ -72,14 +72,14 @@ def main() -> int:
         print(f"No take called {take_id} in {data / 'takes'}", file=sys.stderr)
         return 2
     take = json.loads((folder / "take.json").read_text())
-    if not take.get("output") or not (folder / take["output"]).is_file():
-        print(f"Take {take_id} has no saved video.", file=sys.stderr)
-        return 2
-
-    cfg = json.loads((EVALS / "config.json").read_text())
-    vis = Vision(ensure_models(), cfg["detection"]["face_min_score"])
-    results = take_checks.evaluate(vis, cfg, folder / take["output"], stage_frames(folder, take), cast_photos(data))
-    vis.close()
+    if take.get("output") and (folder / take["output"]).is_file():
+        cfg = json.loads((EVALS / "config.json").read_text())
+        vis = Vision(ensure_models(), cfg["detection"]["face_min_score"])
+        results = take_checks.evaluate(vis, cfg, folder / take["output"], stage_frames(folder, take), cast_photos(data))
+        vis.close()
+    else:
+        why = "The take's video isn't saved on this computer." if take.get("output") else "This take has no saved video."
+        results = [cant_tell(check, why) for check in LABELS]
     done = report(take_id, results)
     out = EVALS / ".out" / f"take-{take_id}.json"
     out.parent.mkdir(parents=True, exist_ok=True)

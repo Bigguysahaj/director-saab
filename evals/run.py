@@ -7,7 +7,8 @@
 Each case declares `expect: pass|fail` (and optionally `expect_failures`,
 metrics that must be among the failing ones). Exit code 1 if any case's
 verdict differs from what it expects — that is what CI gates on: known-good
-outputs must pass and known-bad outputs must be caught.
+outputs must pass and known-bad outputs must be caught. Take cases have no
+verdict: they state what each check should say about each clip.
 """
 
 from __future__ import annotations

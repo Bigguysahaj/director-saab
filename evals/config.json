@@ -53,6 +53,7 @@
     "camera_max_shake_percent": 0.07,
     "grade_max_change": 1.5,
     "wardrobe_max_change": 1.2,
+    "wardrobe_min_width_px": 24,
     "identity_min_cosine": 0.363,
     "identity_min_face_px": 24,
     "people_min_body_px": 120,

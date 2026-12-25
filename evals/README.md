@@ -6,9 +6,10 @@ In CI they run every Monday, from **Actions > Eval > Run workflow**, or on a PR 
 
 ```sh
 npm run eval:setup        # once: venv in evals/.venv + pinned deps
-npm run eval              # all golden cases (about 5 s warm; weights download on first run)
+npm run eval              # all golden cases (about 2 minutes, most of it the take clips; weights download on first run)
 npm run eval -- -v        # with per-metric details
 npm run eval -- --case st_real
+npm run eval:take -- <take id>   # one saved take against its stage, see below
 npm run eval:live -- sheet --reference path/to/photo.jpg   # OPTIONAL, paid, needs npm run dev + OPENROUTER_API_KEY
 ```
 
@@ -53,6 +54,46 @@ Known limitation: when two figures already overlap in the stage camera view, 2D 
 | grid_structure | Seams (lines with a high column-median pixel step relative to their neighborhood) at 1/3 and 2/3 on both axes, and no strong seam anywhere else. Seams are used rather than white gutters because the real good sheet has none. | each expected seam ≥ `seam_min_score` 3.0 within ±`seam_window`; no other seam ≥ `spurious_seam_score` 3.0 |
 | one_face_per_cell | ≥ `min_face_cells` (6) of the 8 face cells (the back view, cell 3, is exempt) have a face, and no cell has more than `max_faces_per_cell` (1) | as listed |
 | identity | SFace cosine(reference, largest face in each cell) | ≥ 0.363 in at least `min_identity_cells` (5) cells |
+
+## One take against its stage (`take.py`, `director_eval/take_checks.py`)
+
+```sh
+npm run eval:take -- <take id>     # the folder name in .data/takes/
+```
+
+An experiment. It reads one saved take on this computer, compares it with the stage it was shot from (`evals/stage-frames.mjs`), prints one line per check and saves `evals/.out/take-<id>.json`. Each check says **pass**, **fail** or **can't tell**. There is no overall result, and something that wasn't measured is never a pass.
+
+**The limits (`config.json` → `take`) come from damaged copies of one still. They are not proven on real takes.** That needs the owner's labelled takes.
+
+| Check | Measures | Limit |
+|---|---|---|
+| camera_amount | how much of the planned move happened, fitted together with how late, and how far the path strays from the plan. With no move planned: how far the picture drifts | 90–110%, stray ≤ 25% of the move; drift ≤ 1% of the width |
+| camera_late | how late (or early, if negative) the move starts | 2 frames at 24 a second |
+| camera_shake | what is left of the background's path after smoothing | 0.07% of the width |
+| grade | change of the whole picture, read from the same background points through the take, on three greys (Oklab × 100) | 1.5 |
+| wardrobe | shift of each person's clothes after taking the grade out. Hue and saturation count in full, lightness a quarter | 1.2 |
+| identity | lowest face match (SFace) per cast member, two samples in a row | ≥ 0.363 |
+| people | people found against mannequins in frame, wrong for two samples in a row | 0 |
+| marks | middle distance of a person's joints from their mannequin's, two samples in a row | 8% of the width |
+| frozen | longest run of repeated frames while the camera should be moving | 3 |
+
+Four frames a second are looked at closely for faces, clothes and joints. Motion and frozen frames use every frame.
+
+**Holding still can't win.** If a planned move didn't happen (under half of it), grade, wardrobe and identity can't pass. They say "can't tell".
+
+**How the camera is compared.** If the stage camera only turns or zooms, the background has one known path, so the whole background is compared. If the camera travels, how far the background shifts depends on how far away it is, and a take doesn't say. Only the mannequins' distances are known, so the move is measured on the people who stand still on the stage. It says "can't tell" when nobody does, or when they hardly move in frame, as in an orbit.
+
+**What it can't do**
+- Tell a travelling camera from a person who drifts when the stage has them standing still. Unplanned walking reads as a wrong camera move.
+- See a camera moved by hand while recording. Existing takes don't record that, so every report says it is assumed not to have happened.
+- Separate a late move from a recording that started before or after the stage playback.
+- Tell a freeze from a very still, compressed shot when no camera move is due.
+- Notice a small change in how light or dark the clothes are, or judge clothes when the person has turned round.
+- Measure marks fairly in a close-up: the limit is a share of the frame, so normal joint noise counts for more there.
+- Be sure about small or turned faces. On faces about 40 px wide the right person scored 0.33 to 0.52 in single frames against a limit of 0.363, so expect false alarms.
+- Read a take or a stage recording that isn't a file on this computer. That is "can't tell".
+
+The `take_*` cases state what each check should say about each clip. `fixtures/make_take_clips.py` builds the clips from the real still at run time, so no video is committed. Those clips are flat and nobody moves in them: they show that the code does what it says, not that it works on real takes.
 
 ## Golden set (`fixtures/`)
 

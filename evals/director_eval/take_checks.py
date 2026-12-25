@@ -297,7 +297,7 @@ def check_camera(cfg: dict, clip: Clip, tracks: motion.Tracks, stage: dict | Non
                 worst_frame=min(clip.count - 1, start), detail={"measured_on": by},
             ))  # fmt: skip
     planned_path = None if travels else motion.shifted(turn, fit.late) * fit.amount
-    results.append(shake_result(cfg, path, planned_path, window, still and planned >= cfg["camera_min_move"]))
+    results.append(shake_result(cfg, path, planned_path, window, happened is False))
     return results, happened
 
 
@@ -319,9 +319,9 @@ def amount_result(cfg: dict, clip: Clip, fit: motion.Fit, want: np.ndarray, by: 
     )  # fmt: skip
 
 
-def shake_result(cfg: dict, path: np.ndarray, planned: np.ndarray | None, window: int, frozen_still: bool) -> dict:
-    if frozen_still:
-        return cant_tell("camera_shake", "The picture doesn't move at all, so a steady camera proves nothing.")
+def shake_result(cfg: dict, path: np.ndarray, planned: np.ndarray | None, window: int, stuck: bool) -> dict:
+    if stuck:
+        return cant_tell("camera_shake", "The planned camera move didn't happen, so a steady picture proves nothing.")
     shake = 100 * motion.jitter(path if planned is None else path - planned, window)
     limit = cfg["camera_max_shake_percent"]
     value = float(np.sqrt((shake[window // 2 : -(window // 2)] ** 2).mean()))
@@ -374,7 +374,7 @@ ZONES = {
 PATCH = 20
 
 
-def clothes(img: np.ndarray, person: Person, zone: str) -> tuple[np.ndarray, float] | None:
+def clothes(img: np.ndarray, person: Person, zone: str, min_px: float) -> tuple[np.ndarray, float] | None:
     """The zone flattened to a small square in linear light, and its width."""
     h, w = img.shape[:2]
     corners = []
@@ -387,7 +387,7 @@ def clothes(img: np.ndarray, person: Person, zone: str) -> tuple[np.ndarray, flo
     if (corners < 0).any() or (corners >= (w, h)).any():
         return None
     wide = float(corners[0][0] - corners[1][0])
-    if abs(wide) < 24:
+    if abs(wide) < min_px:
         return None
     square = np.float32([[0, 0], [PATCH, 0], [PATCH, PATCH], [0, PATCH]])
     flat = cv2.warpPerspective(cv2.GaussianBlur(img, (0, 0), max(0.8, abs(wide) / PATCH)), cv2.getPerspectiveTransform(corners, square), (PATCH, PATCH))
@@ -426,7 +426,7 @@ def check_wardrobe(cfg: dict, clip: Clip, shots: list[Shot], grades: dict[int, G
     def read(shot: Shot, fig: dict, person: Person) -> float | None:
         worst = None
         for zone in ZONES:
-            patch = clothes(clip.full[shot.frame], person, zone)
+            patch = clothes(clip.full[shot.frame], person, zone, cfg["wardrobe_min_width_px"])
             if patch is None:
                 continue
             now, wide = patch
@@ -472,8 +472,12 @@ def check_identity(cfg: dict, vis: Vision, shots: list[Shot], faces: dict, names
         return cant_tell("identity", "Nobody from the cast is in frame on the stage.")
     detail = {names[f]: {i: round(s, 3) for i, s in v} for f, v in scores.items()}
     if scores:
-        f, (frame, low) = min(((f, min(v, key=lambda s: s[1])) for f, v in scores.items()), key=lambda x: x[1][1])
+        # One bad reading isn't another face: it has to last two samples in a row.
+        held = {f: lasting([(i, -s) for i, s in v]) for f, v in scores.items()}
+        f, (low, frame) = max(held.items(), key=lambda kv: kv[1][0])
+        low = -low
         if low < limit:
+            frame, low = min(scores[f], key=lambda s: s[1])
             return measured("identity", False, value=low, limit=limit, unit="face match, at least", worst_frame=frame, who=names[f], detail=detail)
     short = [f for f, n in due.items() if len(scores.get(f, [])) < max(2, n / 2)]
     if short:
