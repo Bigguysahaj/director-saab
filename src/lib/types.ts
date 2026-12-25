@@ -49,10 +49,14 @@ export type PollJobResponse = {
   usage?: { cost?: number; is_byok?: boolean };
 };
 
+// Both become filenames in the take log, so only these may reach it.
+export const FRAME_TYPES = ["first_frame", "last_frame"] as const;
+export const REFERENCE_TYPES = ["image_url", "video_url", "audio_url"] as const;
+
 export type FrameImage = {
   type: "image_url";
   image_url: { url: string };
-  frame_type: "first_frame" | "last_frame";
+  frame_type: (typeof FRAME_TYPES)[number];
 };
 
 // Seedance 2.x honours all three; other models take images only.
