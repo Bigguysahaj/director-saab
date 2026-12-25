@@ -6,7 +6,7 @@ import { isR2Key, mediaStore, r2Url } from "./mediaStore";
 import { dataRoot, exists } from "./projectStore";
 import { reserveTakeNumber } from "./takeIndex";
 import { writeJson } from "./writeJson";
-import type { GenerateRequest, GenerationStatus } from "./types";
+import { FRAME_TYPES, REFERENCE_TYPES, type GenerateRequest, type GenerationStatus } from "./types";
 
 /**
  * Every take sent to a video model, on disk under .data/takes/<jobId>/
@@ -95,6 +95,8 @@ export async function logSubmittedTake({
 
   const references: LoggedReference[] = [];
   for (const [i, ref] of (request.input_references ?? []).entries()) {
+    // The type ends up in a filename. A second guard behind the route's check.
+    if (!REFERENCE_TYPES.includes(ref.type)) throw new Error(`Invalid reference type: ${ref.type}`);
     const url =
       ref.type === "video_url" ? ref.video_url.url : ref.type === "audio_url" ? ref.audio_url.url : ref.image_url.url;
     references.push({ type: ref.type, file: await saveMedia(dir, `ref-${i + 1}-${ref.type.replace("_url", "")}`, url) });
@@ -102,7 +104,7 @@ export async function logSubmittedTake({
   const frameImages: LoggedTake["frameImages"] = [];
   for (const frame of request.frame_images ?? []) {
     // The type is a filename. Only the two known names may be written.
-    if (frame.frame_type !== "first_frame" && frame.frame_type !== "last_frame") {
+    if (!FRAME_TYPES.includes(frame.frame_type)) {
       throw new Error(`Invalid frame type: ${frame.frame_type}`);
     }
     frameImages.push({ type: frame.type, frame_type: frame.frame_type, file: await saveMedia(dir, frame.frame_type, frame.image_url.url) });

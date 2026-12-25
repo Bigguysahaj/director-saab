@@ -4,7 +4,21 @@ import { mediaStore } from "@/lib/mediaStore";
 import { createVideoJob, isConfigured } from "@/lib/openrouter";
 import { resolveProjectId } from "@/lib/projectStore";
 import { logSubmittedTake } from "@/lib/takeLog";
-import type { GenerateTakeRequest } from "@/lib/types";
+import { FRAME_TYPES, REFERENCE_TYPES, type GenerateRequest, type GenerateTakeRequest } from "@/lib/types";
+
+/** What's wrong with the frames or references, or null. */
+function badMedia({ frame_images, input_references }: GenerateRequest): string | null {
+  for (const frame of frame_images ?? []) {
+    if (!FRAME_TYPES.includes(frame?.frame_type)) return `frame_type must be ${FRAME_TYPES.join(" or ")}`;
+    if (typeof frame.image_url?.url !== "string") return "every frame needs an image_url.url";
+  }
+  for (const ref of input_references ?? []) {
+    if (!REFERENCE_TYPES.includes(ref?.type)) return `input_references type must be one of ${REFERENCE_TYPES.join(", ")}`;
+    const media = (ref as unknown as Partial<Record<string, { url?: unknown }>>)[ref.type];
+    if (typeof media?.url !== "string") return `a ${ref.type} reference needs ${ref.type}.url`;
+  }
+  return null;
+}
 
 export async function POST(req: Request) {
   if (!isConfigured()) {
@@ -23,6 +37,9 @@ export async function POST(req: Request) {
       { status: 400 }
     );
   }
+
+  const bad = badMedia(body);
+  if (bad) return NextResponse.json({ error: bad }, { status: 400 });
 
   // An unknown project still gets the take logged, just without one.
   const projectId = await resolveProjectId(project ?? null).catch(() => null);
