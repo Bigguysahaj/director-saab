@@ -54,8 +54,8 @@ The browser still sends `data:` URLs through `/api/generate`, and the server upl
 - `src/app/api/models` — proxies the live model catalog (falls back to `src/lib/models.ts` if no key is set or the call fails).
 - `src/app/api/generate` — submits a job (`POST /api/v1/videos`), first swapping `data:` references for public R2 or local storage links.
 - `src/app/api/media/[project]/[filename]` — serves those stored references to OpenRouter.
-- `src/app/api/generate/[id]` — polls job status.
-- `src/app/api/generate/[id]/content` — streams the finished video back through the server, since OpenRouter's content endpoint needs the same `Authorization` header as the rest of the API (it can't be linked to directly from the browser).
+- `src/app/api/generate/[id]` — polls job status, and saves the finished video to the take log.
+- `src/app/api/generate/[id]/content` — serves the finished video from the take log. Until it is saved there, it streams from OpenRouter through the server, since OpenRouter's content endpoint needs the same `Authorization` header as the rest of the API (it can't be linked to directly from the browser).
 - `src/lib/imageProvider.ts` — image calls. A `modelark/…` id goes to ModelArk; anything else goes to OpenRouter. A missing key for that provider is a 501.
 - `src/app/api/character-sheet`, `src/app/api/image-edit`, `src/app/api/screen-test` — paid image jobs (a 9-shot sheet grid, one sheet edit, a screen test).
 - `src/app/api/image-models` — the DoP picker: live OpenRouter image models that accept at least two references, plus ModelArk models when `ARK_API_KEY` is set.
@@ -93,7 +93,7 @@ uses `npx playwright install --with-deps chromium`. An existing browser can be
 selected through `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. If Next.js is already running,
 set `PLAYWRIGHT_BASE_URL=http://localhost:3000` to reuse it (Next.js locks a project
 to one development server). Tests still use isolated browser storage. Failed browser traces are saved
-in `test-results/`. The GitHub Actions workflow runs the checks and browser tests.
+in `test-results/`.
 
 See [posing architecture and roadmap](docs/architecture/posing.md) for the pose
 pack format, pose keyframes, code boundaries, and test scope. Character demeanor

@@ -3,7 +3,7 @@
 Status: pose library and linear pose keyframes are implemented. Character
 demeanor, language/voice control, IK, and contact-aware transitions are
 proposals, not implemented features.
-Research checked: 2026-09-25. Pose keyframes checked against source: 2026-11-20.
+Research checked: 2026-09-25.
 
 ## Current behavior
 
@@ -22,13 +22,13 @@ Presets change joint rotations only. Sitting and other poses may need the figure
 repositioned with Move. A mannequin keyframe may also store a pose
 (`Keyframe.pose`). `interpolatePose` lerps every joint, per axis, between pose
 keyframes and holds the ends. A keyframe with no pose is ignored by that track,
-so a position-only key cannot snap the figure to neutral. With no pose
-keyframes the static `pose` is shown. Once any pose key exists, a pose edit
-(panel, library apply, or joint gizmo) auto-keys at the playhead and keeps the
-interpolated root position and rotation. **Add key** on a mannequin stores the
+so a position-only key cannot snap the figure to neutral. With no pose keyframes
+the static `pose` is shown. Once any pose key exists, a pose edit (panel,
+library apply, or joint gizmo) auto-keys at the playhead and keeps the
+interpolated root position and rotation. **+ Key** on a mannequin stores the
 pose shown at the playhead. Root position and rotation still interpolate on
-their own track, for mannequins and for props and cameras. Lights are not
-keyframable.
+their own track, for mannequins and for props and cameras. Lights and the wind
+machine are not keyframable. Pose edits can be undone like any other stage edit.
 
 ## Code boundaries
 
@@ -44,7 +44,7 @@ keyframable.
 - `PosePanel.tsx`: joint editing and applying poses to the selected figure.
 - `Mannequin.tsx`: articulated geometry; receives pose data, never reads storage.
 - `StageScene.tsx`: scene selection and updating the selected figure's pose.
-  **Add key** stores a mannequin's current pose on the keyframe.
+- `SceneContents.tsx`: draws each figure at its pose for the playhead time.
 - `keyframes.ts`: `interpolatePose` and `upsertKeyframe` for the pose track.
 
 `stage/types.ts` re-exports rig types for existing stage consumers. The domain
@@ -169,8 +169,8 @@ and licensing review, and animation-quality evaluation.
 
 1. Current: static asset library, cast ownership, validated portable packs,
    deterministic model, and automated tests.
-2. Editor confidence: undo/redo transactions, pose thumbnails, mirroring, joint
-   limits, IK, pinned contacts, and visual pose review across camera angles.
+2. Editor confidence: undo/redo is in place. Still ahead: pose
+   thumbnails, mirroring, joint limits, IK, pinned contacts, and visual pose review across camera angles.
 3. Character profiles: authored neutral poses and optional gesture preferences;
    test ownership, migration, explicit overrides, and profile versioning.
 4. Text prototype: a fixed command schema and fixture-based intent evaluations.
@@ -188,18 +188,17 @@ latency, and cost. Structural validity alone is not an accuracy metric.
 
 ## Verification and remaining scope
 
-`npm run check` runs TypeScript, repository lint, and Vitest tests for pose schema,
-asset isolation, persistence, invalid imports, character visibility, UI save/apply,
-storage failure, rig hierarchy and limb movement, timeline operations, and pose
-keyframes (`src/components/stage/poseKeyframes.test.ts`).
-`npm run test:e2e` exercises the real stage in Chromium, including save/reload/apply,
-export, deletion, invalid imports, and pose keyframes
-(`tests/e2e/pose-keyframes.spec.ts`). GitHub Actions runs both on pushes and PRs.
-Browser tests use a dedicated port and isolated browser storage, with no model
-calls or paid services. They use the development server; they are not a production
-build or deployment check.
+`npm run check` runs TypeScript, repository lint, and Vitest tests for pose
+schema, asset isolation, persistence, invalid imports, character visibility, UI
+save/apply, storage failure, rig hierarchy and limb movement, timeline
+operations, and pose keyframes (`src/components/stage/poseKeyframes.test.ts`).
+`npm run test:e2e` exercises the real stage in Chromium, including
+save/reload/apply, export, deletion, invalid imports, and pose keyframes
+(`tests/e2e/pose-keyframes.spec.ts`). Browser tests use a dedicated port and
+isolated browser storage, with no model calls or paid services. They use the
+development server; they are not a production build or deployment check.
 
 This establishes coverage for the posing feature and core timeline behavior, not
-full application coverage. Cast file APIs, generation polling/retries, auth,
-provider contracts, media export, broader accessibility, and production builds
-need their own tests before claiming application-wide production readiness.
+full application coverage. Auth, provider contracts, media export, broader
+accessibility, and production builds need their own tests before claiming
+application-wide production readiness.
