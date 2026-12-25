@@ -90,5 +90,14 @@ describe("PATCH /api/takes/[id]", () => {
 
     const bad = await patchTake(req("http://x/api/takes/job-9", "PATCH", { kept: "yes" }), params("job-9"));
     expect(bad.status).toBe(400);
+    expect((await takeLog.readTake("job-9")).kept).toBe(true);
+
+    const discarded = await patchTake(req("http://x/api/takes/job-9", "PATCH", { kept: false }), params("job-9"));
+    expect(discarded.status).toBe(200);
+    expect((await takeLog.readTake("job-9")).kept).toBe(false);
+
+    const zero = await patchTake(req("http://x/api/takes/job-9", "PATCH", { kept: 0 }), params("job-9"));
+    expect(zero.status).toBe(400);
+    expect((await takeLog.readTake("job-9")).kept).toBe(false);
   });
 });

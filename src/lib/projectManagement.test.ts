@@ -130,6 +130,26 @@ it('a renamed project frees its old name for a new project', async () => {
   expect((await projects.createProject('Pilot')).id).toBe('pilot-3');
 });
 
+it('skips an id already used by a differently named project', async () => {
+  const numbered = await projects.createProject('Pilot-2');
+  const pilot = await projects.createProject('Pilot');
+  expect(numbered.id).toBe('pilot-2');
+  expect(pilot.id).toBe('pilot');
+  await cast.createMember(numbered.id, 'Extra');
+  await projects.renameProject(pilot.id, 'Season 1');
+  const again = await projects.createProject('Pilot');
+  expect(again.id).toBe('pilot-3');
+  const listed = (await projects.listProjects()).projects.map(p => ({ id: p.id, name: p.name }));
+  expect(listed).toEqual([
+    { id: 'default', name: 'Default' },
+    { id: 'pilot-2', name: 'Pilot-2' },
+    { id: 'pilot', name: 'Season 1' },
+    { id: 'pilot-3', name: 'Pilot' },
+  ]);
+  expect((await cast.readRoster('pilot-2')).map(m => m.name)).toEqual(['Extra']);
+  expect(await cast.readRoster(again.id)).toEqual([]);
+});
+
 it('an unreadable or mid-write take log does not block deleting a project', async () => {
   const { source, target } = await fixture();
   await logSubmittedTake({ id: 'source-job', project: source.id, request: { model: 'test', prompt: 'take' } });
