@@ -8,10 +8,10 @@ and do not move other objects. Pose packs are documented in
 
 ## What a shot is
 
-`/stage` is a blocking set. You place props and mannequins, aim one camera,
-and capture a still or a clip from that camera. The orbit view is a separate
-camera used to build the set. **Camera view** swaps the viewport to the stage
-camera. Capture and recording always use that camera: if you were in the orbit
+`/stage` is a blocking set. You place props and mannequins, aim one camera, and
+capture a still or a clip from that camera. The orbit view is a separate camera
+used to build the set. **View** swaps the viewport to the stage camera (camera
+view). Capture and recording always use that camera: if you were in the orbit
 view, they enter camera view first and, when they started the switch, leave it
 again when the photo or clip finishes.
 
@@ -19,28 +19,42 @@ The room shell is 12 wide and 8 deep. The floor slab is 0.2 thick and centered
 on y = 0, so its top face is y = 0.1. The back wall faces the set at
 z = −2.9. Props stay where they are put. Ctrl+drag duplicates a box, ball, or
 purse; mannequins, lights, the camera, and the wind machine do not duplicate
-that way.
+that way. Delete, Backspace, or **Delete object** removes the selection. The
+camera cannot be deleted.
 
 ## Where state lives
 
 | State | Store | Scope |
 | --- | --- | --- |
-| Current layout | `localStorage` key `director-stage-layout-v3` | This browser. Not per project. |
-| Layout at each recording | `director-stage-snapshots-v1`, newest 20 | This browser. Keyed by the clip timestamp. |
+| Current layout | `localStorage`, one key per project (`stageLayoutKey` in `src/lib/stageSnapshots.ts`). Default keeps the older `director-stage-layout-v3`. | This browser, per project. |
+| Undo history | Memory | This page load. |
+| Layout at each recording | `director-stage-snapshots-v1`, newest 20 | This browser, shared by all projects. Keyed by the clip timestamp. |
 | Keypoint export toggle | `director-stage-export-keypoints` | This browser. Off by default. |
 | Backdrop (plain, green, or a dropped image) | React state | This tab. An image backdrop is an object URL and is not saved. |
-| Cast assignment on a mannequin | `castId` inside the layout, plus `stageColor` on the roster | Layout is local. The roster write goes to the active project on disk. |
+| Cast assignment on a mannequin | `castId` inside the layout, plus `stageColor` on the roster | Layout is local. The roster is the project's, on disk. |
 
 Every layout change autosaves the objects array. If `localStorage` is full or
-blocked, the write fails quietly and the next reload uses the default set.
-**Reset layout** deletes the layout key and restores that default. It does not
-clear recordings' snapshots or the pose library.
+blocked, the write fails quietly and the next reload uses the last saved
+layout, or the default set if there is none. **Reset layout** goes back to the
+default set. It does not clear recordings' snapshots or the pose library.
 
-Switching projects does not swap the blocked set. The roster shown in **+ Cast**
-is the active project's. Assigning a member stores their id on the mannequin
-and, separately, copies the mannequin color onto that member's `stageColor`.
-Screen Test reads `stageColor`. If the roster write fails, the mannequin still
-keeps `castId`.
+The stage opens the active project's layout and stays on that project until
+the page is reloaded, even if another tab switches projects. Deleting a
+project in Studio clears its layout in that browser.
+
+**+ Cast** lists the project's roster. Assigning a member stores their id on
+the mannequin. The stage then keeps every member's `stageColor` matching the
+mannequin they stand on, and clears it for members on none, whatever changed
+the set (assign, delete, import, reset, undo). Screen Test reads `stageColor`.
+A failed roster write is silent, and the stage checks again when a mannequin's
+cast or color changes or the page is reopened.
+
+## Undo and redo
+
+Ctrl/Cmd+Z undoes. Ctrl/Cmd+Shift+Z or Ctrl+Y redoes. Everything in the saved
+layout is covered, including import and reset. The backdrop, the playhead, and
+the selection are not. All edits made during one press are one step, so a
+whole drag undoes at once. Text fields keep their own undo.
 
 ## Scene file
 
@@ -58,10 +72,11 @@ camera is rejected.
 
 Optional fields the renderer uses:
 
-- `color`, `size`, `length`, `breadth` for box, ball, and purse. `length` is X
-  and `breadth` is Z; each falls back to `size`. A purse added from the
-  inventory ignores the Size / L / B inputs and uses a fixed handbag
-  (height 0.3, length 0.45, breadth 0.2) sitting on the floor.
+- `color` for box, ball, purse, and mannequin.
+- `size` is a ball's radius or the height of a box or purse. `length` (X) and
+  `breadth` (Z) apply to box and purse. On a box they fall back to `size`. A
+  purse falls back to a fixed handbag size, which is also what the inventory
+  adds whatever the Size / L / B inputs say.
 - `fov` for the camera. Missing fov is 50.
 - `pose` for a mannequin: joint name to `[x, y, z]`. Missing joints resolve to
   the neutral pose. Joint names are the rig's viewer-side keys (`leftArm` is
@@ -70,9 +85,10 @@ Optional fields the renderer uses:
 - `keyframes` for box, ball, purse, mannequin, and camera.
 - `strength` (≥ 0), `gust` (boolean), and `at` (seconds, 0 through 8) for wind.
 
-Autosave reload does not run `parseScene`. It accepts any non-empty JSON array.
-Hand-written files should go through Import, which does validate. New objects
-from the inventory get ids starting at `max(1000, highest id + 1)`.
+Import checks keyframe poses but not a static `pose`, `color`, or sizes.
+Autosave reload does not run `parseScene` at all. It accepts any non-empty JSON
+array. Hand-written files should go through Import, which does validate. New
+objects from the inventory get ids starting at `max(1000, highest id + 1)`.
 
 ## Timeline
 
@@ -82,17 +98,16 @@ keyframable, so selecting one hides the bar.
 
 Play advances with the frame delta and stops at 8s. It does not loop. Pressing
 play at the end jumps back to 0 and starts again. Scrubbing pauses and snaps
-the playhead to 0.1s. **Record take** rewinds to 0, starts a recording, and
+the playhead to 0.1s. **Record > Take** rewinds to 0, starts a recording, and
 plays until the end, which stops the recorder. Stopping the recording early
-does not stop that playback. The next manual **Clip** still records until you
-stop it.
+does not stop that playback. **Record > Clip** records until you stop it.
 
 **+ Key** stores the selected object's live position and rotation at the
 playhead. A mannequin key also stores the pose shown there. The time is snapped
 to 0.1s, and a key already within 0.05s is replaced. **− Key** removes the
 nearest key within 0.05s. Deleting the last key freezes the object on that
 key's transform (and, if it had one, its pose) instead of jumping back to the
-old base values.
+old base values. Deleting the last key that has a pose keeps that pose too.
 
 Between two keys, position and rotation interpolate per component. That is a
 linear Euler blend, not a quaternion slerp, so a large rotation does not take
@@ -109,9 +124,11 @@ no longer be visible.
 
 A keyframed object's gizmo drag is not written into the base fields. The drag
 changes the live node until the next render from the keys. **+ Key** is what
-makes that pose stick. The same applies to camera moves on a camera that
-already has keys: the move mutates the live camera, then playback draws the
-interpolated key again unless you key the result.
+makes that pose stick.
+
+Camera moves (hold, whip, and fly) differ: on a camera that already has keys,
+the finished move is saved as a key at the playhead. FOV is never keyframed, so
+a zoom changes it for the whole timeline.
 
 ## Camera moves
 
@@ -157,10 +174,9 @@ The canvas keeps its drawing buffer, so a photo or recording taken on click is
 not blank. Both wait three frames after entering camera view. With the 9:16
 frame lock on, they also wait until the canvas matches 9:16 (up to about a
 second) and then two more frames, so the file is that shape rather than the
-whole viewport. The capture comment notes Seedance's 9:16 sizes as 480×854
-and 720×1280.
+whole viewport.
 
-**Capture photo** downloads `stage-photo-<timestamp>.png`. With **+ Keypoints**
+**Capture > Photo** downloads `stage-photo-<timestamp>.png`. With **+ Keypoints**
 on, it also downloads `stage-photo-<timestamp>.json`
 (`director-stage-keypoints/v1`): normalized joint positions from the live rig,
 plus which figures touch in 3D. Names in that file are anatomical (the
@@ -168,44 +184,47 @@ person's own left and right), so they are swapped relative to the rig's
 `left*` / `right*` keys. The eval uses this file because pose models do not
 find the mannequins in the photo. See `evals/README.md`.
 
-**Clip** and **Take** record `canvas.captureStream(30)`. The mime type is the
-first the browser supports of `video/mp4;codecs=avc1`, `video/mp4`,
-`video/webm;codecs=vp9`, and `video/webm`. The file is
-`stage-clip-<timestamp>.mp4` or `.webm`. WebM is not accepted by Seedance; the
-stage shows that and leaves conversion to you. Leaving camera view stops the
-recording.
+**Clip** and **Take** record the canvas at 30 fps, as MP4 when the browser can
+and WebM otherwise. The file is `stage-clip-<timestamp>.mp4` or `.webm`. WebM is
+not accepted by Seedance; the stage shows that and leaves conversion to you.
+Leaving camera view stops the recording.
 
 When the recorder stops, the layout from the moment recording started is saved
 under that timestamp (at most 20 snapshots). Send take looks the clip up by
 filename. The spec rides along on the generate request and is stripped before
 OpenRouter: the server writes it to `.data/takes/<jobId>/stage.json` and does
 not send it to the video model. If the stage has changed since the recording,
-the panel says so. A missing snapshot means the clip has no stage spec.
-Editing the set after the recording does not rewrite the snapshot.
+the panel says so, comparing with the current project's layout in this browser.
+A missing snapshot (for example, a renamed clip) means the clip has no stage
+spec. Editing the set after the recording does not rewrite the snapshot.
 
 ## Code boundaries
 
-- `src/components/stage/scene.ts` validates an imported scene.
-- `src/components/stage/types.ts` is the object and keyframe shape. 8s timeline,
-  0.05s key tolerance.
-- `src/components/stage/keyframes.ts` lerps transforms and poses and inserts or
-  deletes keys.
-- `src/components/stage/flyMath.ts` is the fly step, look step, and room clamp.
-  No React.
-- `src/components/stage/StageScene.tsx` owns the animators, autosave, import,
-  and capture.
-- `src/components/stage/Timeline.tsx` is the scrub bar only.
-- `src/lib/stageSnapshots.ts` stores the layout that was filmed.
+All in `src/components/stage/` unless a path is given.
+
+- `StageSceneClient.tsx` finds the active project, then opens the stage in the
+  browser only.
+- `StageScene.tsx` owns the page: selection, timeline, autosave, import and
+  export, capture, recording, and the toolbar.
+- `SceneContents.tsx` draws the room and every object at the playhead time.
+  `sceneObjects.tsx` has the props, light, wind machine, and camera marker;
+  `Mannequin.tsx` has the figure; `backdrop.tsx` has the backdrops.
+- `cameraMoves.tsx` runs hold, whip, and fly moves, with their keys and rates.
+  `flyMath.ts` is the fly step, look step, and room clamp, with no React.
+- `keyframes.ts` interpolates transforms and poses, and adds or deletes keys.
+  `Timeline.tsx` is the scrub bar only.
+- `useStageUndo.ts` holds the objects. Every edit goes through it, on top of
+  `undoStack.ts`.
+- `recorderState.ts` is the recorder's idle, arming, and recording steps.
+- `scene.ts` validates an imported scene and deletes objects. `types.ts` is the
+  object and keyframe shape.
+- `src/lib/stageSnapshots.ts` has the layout key and the layouts that were
+  filmed. `src/lib/stageCast.ts` works out the `stageColor` changes.
 - `src/lib/stageKeypoints.ts` projects joints for the blocking eval.
-- `src/lib/videoReference.ts` picks the recorder mime type.
+  `src/lib/videoReference.ts` picks the recorder format.
 
 ## Checks
 
-`scene.test.ts` loads `purse-hook.json` and rejects a bad kind, a short vector,
-a duplicate id, a second camera, an out-of-range key, and a bad wind field.
-`keyframes.test.ts` and `poseKeyframes.test.ts` cover hold-at-the-ends,
-replacement within 0.05s, and pose keys that skip a position-only key.
-`flyMath.test.ts` covers speed, boost, the room clamp, and pitch. `npm run
-test:e2e` includes pose-key interpolation (`tests/e2e/pose-keyframes.spec.ts`)
-and a take stopped early not cutting off the next clip
-(`tests/e2e/record-take.spec.ts`).
+`npm run check` runs the unit tests beside these files. `npm run test:e2e` runs
+the browser tests in `tests/e2e/`, which cover pose keys, recording, undo,
+deleting objects, and a separate layout per project.
