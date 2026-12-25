@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useVideoModels } from "@/lib/useVideoModels";
-import { useGeneration, type GenerationState } from "@/lib/useGeneration";
+import { useGeneration } from "@/lib/useGeneration";
+import { pollJob, type JobResult } from "@/lib/pollJob";
 import { loadTakes, saveTakes, upsertTake, removeTake } from "@/lib/history";
 import { createProject, deleteProject, loadProjects, renameProject, setActiveProject, type Project } from "@/lib/projects";
-import type { GenerateRequest, GenerateTakeRequest, Take } from "@/lib/types";
+import { TERMINAL_STATUSES, type GenerateRequest, type GenerateTakeRequest, type Take } from "@/lib/types";
 import { Slate } from "./Slate";
 import { PromptStage } from "./PromptStage";
 import { ControlRail } from "./ControlRail";
@@ -24,6 +25,8 @@ export function Studio() {
   const [takes, setTakes] = useState<Take[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<string | null>(null);
+  // The project on screen, for jobs that finish long after they were sent.
+  const shownProject = useRef<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   const [modelId, setModelId] = useState<string>();
@@ -48,19 +51,35 @@ export function Studio() {
     // first client render matching the server-rendered (empty) markup and
     // avoids a hydration mismatch.
     let cancelled = false;
+    const stops: (() => void)[] = [];
     loadProjects()
       .then(({ projects, activeId }) => {
         if (cancelled) return;
         setProjects(projects);
         showProject(activeId);
+        // Takes that were still generating when the page was last closed.
+        for (const { id } of projects) {
+          for (const take of loadTakes(id)) {
+            if (TERMINAL_STATUSES.includes(take.status)) continue;
+            stops.push(pollJob(take.id, {
+              firstDelay: 0,
+              onSettled: (result) => settleTake(id, result),
+              onGiveUp: () => {}, // still pending, so the next load tries again
+            }));
+          }
+        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
+      stops.forEach((stop) => stop());
     };
+    // Once per page load; settleTake reads the shown project from a ref, so the first one stays good.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function showProject(id: string) {
+    shownProject.current = id;
     setProjectId(id);
     setPendingId(null);
     setTakes(loadTakes(id));
@@ -109,35 +128,49 @@ export function Studio() {
 
   function persist(id: string, next: Take[]) {
     saveTakes(id, next);
-    if (id === projectId) setTakes(next);
+    if (id === shownProject.current) setTakes(next);
   }
 
-  const { state, submit } = useGeneration((settled: GenerationState) => {
-    if (!settled.jobId || !submitted) return;
-    persist(
-      submitted.projectId,
-      upsertTake(loadTakes(submitted.projectId), {
-        id: settled.jobId,
-        prompt: submitted.prompt,
-        model: submitted.model.id,
-        modelLabel: submitted.model.label,
-        createdAt: Date.now(),
-        duration: submitted.duration,
-        resolution: submitted.resolution,
-        aspectRatio: submitted.aspectRatio,
-        status: settled.status === "idle" ? "pending" : settled.status,
-        videoUrl: settled.videoUrl ?? undefined,
-        cost: settled.cost ?? undefined,
-        error: settled.error ?? undefined,
-      })
-    );
+  /** Records how a job ended, unless its take was removed (or its project deleted) meanwhile. */
+  function settleTake(id: string, { jobId, status, videoUrl, cost, error }: JobResult) {
+    const take = loadTakes(id).find((t) => t.id === jobId);
+    if (!take) return;
+    persist(id, upsertTake(loadTakes(id), {
+      ...take,
+      status,
+      videoUrl: videoUrl ?? undefined,
+      cost: cost ?? undefined,
+      error: error ?? undefined,
+    }));
+  }
+
+  const { state, submit } = useGeneration((settled) => {
+    if (submitted) settleTake(submitted.projectId, settled);
   });
+
+  /** Sends the job and puts it in Dailies straight away, so a reload can pick it up again. */
+  async function send(body: GenerateTakeRequest, take: SubmittedTake, sentFrom: string) {
+    setPendingId(null);
+    setSubmitted({ ...take, projectId: sentFrom });
+    const id = await submit({ ...body, project: sentFrom });
+    if (!id) return;
+    persist(sentFrom, upsertTake(loadTakes(sentFrom), {
+      id,
+      prompt: take.prompt,
+      model: take.model.id,
+      modelLabel: take.model.label,
+      createdAt: Date.now(),
+      duration: take.duration,
+      resolution: take.resolution,
+      aspectRatio: take.aspectRatio,
+      status: "pending",
+    }));
+  }
 
   const rolling = state.status === "pending" || state.status === "in_progress";
 
   async function handleAction() {
     if (!model || !prompt.trim() || rolling || !projectId) return;
-    setPendingId(null);
 
     const body: GenerateRequest = {
       model: model.id,
@@ -153,15 +186,12 @@ export function Studio() {
           : undefined,
     };
 
-    setSubmitted({ prompt: body.prompt, model, duration, resolution, aspectRatio, projectId });
-    await submit({ ...body, project: projectId });
+    await send(body, { prompt: body.prompt, model, duration, resolution, aspectRatio }, projectId);
   }
 
   async function sendTake(body: GenerateTakeRequest, take: SubmittedTake) {
     if (rolling || !projectId) return;
-    setPendingId(null);
-    setSubmitted({ ...take, projectId });
-    await submit({ ...body, project: projectId });
+    await send(body, take, projectId);
   }
 
   function reopenTake(take: Take) {

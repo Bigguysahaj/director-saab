@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { pollJob } from "./pollJob";
+import { pollJob, type JobResult } from "./pollJob";
 import type { GenerateTakeRequest, GenerationStatus } from "./types";
 
 export type GenerationState = {
@@ -12,7 +12,7 @@ export type GenerationState = {
   cost: number | null;
 };
 
-export function useGeneration(onSettled?: (state: GenerationState) => void) {
+export function useGeneration(onSettled?: (result: JobResult) => void) {
   const [state, setState] = useState<GenerationState>({
     jobId: null,
     status: "idle",
@@ -29,7 +29,8 @@ export function useGeneration(onSettled?: (state: GenerationState) => void) {
     onSettledRef.current = onSettled;
   });
 
-  const submit = useCallback(async (body: GenerateTakeRequest) => {
+  /** Resolves to the job's id once it is created, or null if that failed. */
+  const submit = useCallback(async (body: GenerateTakeRequest): Promise<string | null> => {
     stopPolling.current?.();
     setState({ jobId: null, status: "pending", error: null, videoUrl: null, cost: null });
     try {
@@ -41,7 +42,7 @@ export function useGeneration(onSettled?: (state: GenerationState) => void) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Generation request failed");
       setState((s) => ({ ...s, jobId: data.id, status: data.status ?? "pending" }));
-      const settle = (next: GenerationState) => {
+      const settle = (next: JobResult) => {
         setState(next);
         onSettledRef.current?.(next);
       };
@@ -50,6 +51,7 @@ export function useGeneration(onSettled?: (state: GenerationState) => void) {
         onSettled: settle,
         onGiveUp: (error) => settle({ jobId: data.id, status: "failed", error, videoUrl: null, cost: null }),
       });
+      return data.id;
     } catch (err) {
       setState({
         jobId: null,
@@ -58,6 +60,7 @@ export function useGeneration(onSettled?: (state: GenerationState) => void) {
         videoUrl: null,
         cost: null,
       });
+      return null;
     }
   }, []);
 

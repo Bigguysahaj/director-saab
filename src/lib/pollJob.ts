@@ -18,10 +18,12 @@ const MAX_DELAY = 10000;
 export function pollJob(
   id: string,
   {
+    firstDelay = FIRST_DELAY,
     onProgress,
     onSettled,
     onGiveUp,
   }: {
+    firstDelay?: number;
     onProgress?: (status: GenerationStatus) => void;
     onSettled: (result: JobResult) => void;
     onGiveUp: (error: string) => void; // too many polls failed in a row; the job itself may still finish
@@ -66,14 +68,14 @@ export function pollJob(
       onGiveUp(error);
       return;
     }
-    schedule(Math.min(delay * 1.3, MAX_DELAY));
+    schedule(Math.min(Math.max(delay, FIRST_DELAY) * 1.3, MAX_DELAY));
   }
 
   function schedule(delay: number) {
     timer = setTimeout(() => void poll(delay), delay);
   }
 
-  schedule(FIRST_DELAY);
+  schedule(firstDelay);
   return () => {
     stopped = true;
     clearTimeout(timer);
