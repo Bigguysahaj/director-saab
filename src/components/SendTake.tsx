@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { loadCast, urlToDataUrl, type CastMember } from "@/lib/cast";
+import { tokenRates } from "@/lib/models";
 import type { GenerateTakeRequest, VideoModel } from "@/lib/types";
 import { stageSpecForClip, type StageSpec } from "@/lib/stageSnapshots";
 import { buildInputReferences, estimateVideoCost, resolutionSize } from "@/lib/videoReference";
@@ -219,14 +220,15 @@ export function SendTake({
   }
 
   const size = activeResolution ? resolutionSize(activeResolution, aspectRatio) : null;
+  const { rate, videoInputRate } = model ? tokenRates(model, activeResolution) : {};
   const cost =
-    size && activeDuration && video && model?.token_rate !== undefined && model.video_input_token_rate !== undefined
+    size && activeDuration && video && rate !== undefined && videoInputRate !== undefined
       ? estimateVideoCost({
           ...size,
           outputSeconds: activeDuration,
           referenceVideoSeconds: video.seconds,
-          rate: model.token_rate,
-          videoInputRate: model.video_input_token_rate,
+          rate,
+          videoInputRate,
         })
       : null;
 
