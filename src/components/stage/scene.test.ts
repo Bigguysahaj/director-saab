@@ -26,6 +26,19 @@ describe("parseScene", () => {
     }
   });
 
+  it("rejects an empty layout, missing ids and positions that aren't real numbers", () => {
+    for (const empty of [[], null, { objects: [] }]) expect(() => parseScene(empty)).toThrow(/no objects/);
+    for (const bad of [null, { ...camera, id: "1" }, { ...camera, id: undefined }]) expect(() => parseScene([bad])).toThrow(/id/);
+    for (const position of [[NaN, 0, 0], [Infinity, 0, 0], [0, 0, "1"]]) expect(() => parseScene([{ ...camera, position }])).toThrow(/position/);
+    expect(() => parseScene([{ ...camera, keyframes: [{ time: 1, position: [0, 0, 0], rotation: [0, 0, 0], pose: [] }] }])).toThrow(/pose/);
+  });
+
+  it("keeps id 0, a switched-off fan, and times at both ends of the timeline", () => {
+    const key = { time: 8, position: [0, 0, 0], rotation: [0, 0, 0] };
+    const objects = [{ ...camera, id: 0, keyframes: [key] }, { ...wind, strength: 0, at: 0 }, { ...wind, id: 3, at: 8 }];
+    expect(parseScene(objects)).toEqual(objects);
+  });
+
   it("loads the purse-hook shot", () => {
     expect(parseScene(purseHook).some((o) => o.kind === "camera" && o.keyframes?.length)).toBe(true);
   });

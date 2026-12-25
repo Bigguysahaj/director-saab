@@ -62,4 +62,12 @@ describe("pose library persistence and imports", () => {
     const existing = Array.from({ length: MAX_POSES }, (_, i) => asset(String(i)));
     expect(() => importPoses(existing, pack([asset()]), () => "extra")).toThrow("200");
   });
+  it("trims names, takes an empty pack, and refuses over-long or blank fields", () => {
+    expect(parsePack(pack([])).poses).toEqual([]);
+    expect(parsePack(pack([{ ...asset(), name: "  Wave  " }])).poses[0].name).toBe("Wave");
+    expect(parsePack(pack([{ ...asset(), name: "a".repeat(60) }])).poses).toHaveLength(1);
+    expect(() => parsePack(pack([{ ...asset(), name: "a".repeat(61) }]))).toThrow(/name/i);
+    expect(() => parsePack(pack([{ ...asset(), id: "i".repeat(161) }]))).toThrow(/ID/);
+    expect(() => parsePack(pack([{ ...asset(), characterId: "   " }]))).toThrow(/character/i);
+  });
 });

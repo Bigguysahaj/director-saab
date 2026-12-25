@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_SNAPSHOTS, saveStageSnapshot, stageLayoutKey, stageSpecForClip } from "./stageSnapshots";
 
 const LAYOUT_KEY = "director-stage-layout-v3";
@@ -47,6 +47,22 @@ describe("stage snapshots", () => {
       expect(stageSpecForClip(localStorage, name).stage).not.toBeNull();
     }
     expect(stageSpecForClip(localStorage, "stage-clip-17001.mp4").stage).toBeNull();
+  });
+
+  it("starts over when the saved list can't be read", () => {
+    localStorage.setItem("director-stage-snapshots-v1", "{");
+    expect(stageSpecForClip(localStorage, "stage-clip-1700.mp4").stage).toBeNull();
+    saveStageSnapshot(localStorage, 1700, layout(3));
+    const spec = stageSpecForClip(localStorage, "stage-clip-1700.mp4");
+    expect(spec.stage?.objects).toEqual(layout(3));
+    expect(spec.warning).toBeNull(); // no layout saved yet, so nothing to compare with
+  });
+
+  it("doesn't break a recording when browser storage is full", () => {
+    saveStageSnapshot(localStorage, 1700, layout(1));
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    expect(() => saveStageSnapshot(localStorage, 1800, layout(2))).not.toThrow();
+    expect(stageSpecForClip(localStorage, "stage-clip-1700.mp4").stage?.objects).toEqual(layout(1));
   });
 
   it("notes a missing spec for renamed or unknown clips", () => {
