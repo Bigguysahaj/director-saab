@@ -4,26 +4,27 @@ Status: implemented. One active project is stored on the server so `/`,
 `/stage`, `/audition`, and `/screen-test` can share it without a query
 string on every navigation.
 
-Checked against `src/lib/projectStore.ts` and the callers below.
-
 ## What follows a project
 
 | Data | Where | Scoped |
 |---|---|---|
 | Roster, photos, sheets, `stageColor` | `<data>/projects/<id>/cast/` | yes |
 | Reference media sent to a video model | `<data>/media/<id>/`, or R2 key `<id>/<uuid>.<ext>` | the id on that generate request |
-| Take log and rendered video | `<data>/takes/<jobId>/` (`take.json` field `project`) | stamped when the job is submitted |
-| Dailies strip | `localStorage` key `director.dailies.v1` for `default`, otherwise `director.dailies.v1:<id>` | this browser, max 60 takes |
-| Screen Test history | `<data>/screen-test/` | no |
-| Stage layout | `localStorage` `director-stage-layout-v3` | no |
+| Take log and rendered video | `<data>/takes/<jobId>/` (`take.json` field `project`), listed per project in `<data>/takes/.index/` | stamped when the job is submitted |
+| Dailies strip | `localStorage` key `director.dailies.v1` for `default`, otherwise `director.dailies.v1:<id>` | yes, in this browser, max 60 takes |
+| Screen Test history | `<data>/projects/<id>/screen-test/`; for `default`, `<data>/screen-test/` | yes |
+| Stage layout | `localStorage` key `director-stage-layout-v3` for `default`, otherwise `director-stage-layout-v3:<id>` | yes, in this browser |
+| Layouts of the last 20 stage recordings | `localStorage` `director-stage-snapshots-v1` | no |
 | Pose library | `localStorage` `director-pose-library-v1` | no |
 | Audition image-model choice | `localStorage` `director:cast-sheet-model` | no |
 
 `<data>` is `DIRECTOR_DATA_DIR`, or `.data` under the working directory when
 that variable is unset (`src/lib/dataRoot.ts`). The directory is gitignored.
+`default` keeps the older paths and keys so data from before projects carries
+over.
 
-Disk state (cast, takes, media) is shared by every browser pointed at this
-server. `localStorage` is not.
+Disk state (cast, takes, media, Screen Test history) is shared by every browser
+pointed at this server. `localStorage` is not.
 
 ## Active project
 
@@ -34,23 +35,26 @@ moves that legacy roster in place so member ids and files stay the same.
 
 Studio is the only page that changes it: the header picker sends `PATCH`
 `{ activeId }`, and creating or deleting a project updates `activeId` in the
-same file. Audition, Screen Test, and the stage cast panel read whatever is
-active:
+same file. The other pages read whatever is active when they load, so a switch
+made in another tab is invisible until reload:
 
-- Audition and Screen Test load once, when the page mounts. A switch made in
-  another tab is invisible until reload.
-- The stage **+ Cast** popover calls `GET /api/cast` with no `?project=` each
-  time it opens, so it sees a switch made since the stage page loaded.
-- A cast route with `?project=<id>` uses that id. An unknown id is 404.
-  Omitting the parameter uses `activeId`.
+- The stage and Audition keep using the project they loaded with, for the
+  layout and for cast. **Add from sheet** is the exception: it adds to the
+  active project.
+- Screen Test sends no project id, so a run is saved to whichever project is
+  active when it starts. The server fixes the project before generating, so a
+  switch during the run does not move the result.
+- The cast and Screen Test routes accept `?project=<id>`. An unknown id is 404.
+  Omitting the parameter uses `activeId`. Image URLs carry the id, so they keep
+  working after a switch.
 
 `POST /api/generate` accepts `project` on the body. Studio sends the project
-that was showing when the user pressed Action or Send take, and the Dailies
-entry stays on that project if they switch before the job settles. An unknown
-id is dropped, not rejected: a job that is created is logged with
-`project: null`, and any `data:` reference is stored under the media prefix
-`untitled/`. A missing media configuration still fails the request before a
-job exists. `stage` on that body is logged and is not sent to OpenRouter.
+that was showing when the user pressed Action or Send take. The take goes into
+that project's Dailies straight away and stays there if they switch before the
+job settles. After a reload, Studio resumes polling unfinished takes in every
+project. Omitting `project` uses `activeId`. An unknown id is dropped, not
+rejected: the job is logged with `project: null`, and any `data:` reference is
+stored under the media prefix `untitled/`.
 
 ## Ids and names
 
@@ -85,30 +89,32 @@ finished one.
 | `PATCH` | `{ id, name }` | rename |
 | `DELETE` | `{ id }` | the list after deletion |
 
-Unknown ids are 404 (`ProjectNotFoundError`). Other validation failures are
-400 with `{ error }`.
+Unknown ids are 404 (`ProjectNotFoundError`). Any other failure is 400 with `{
+error }`.
 
 ## Delete
 
-The Studio control is disabled while a video job is `pending` or
-`in_progress`. The server does not have that guard.
+The Studio control is disabled while a job sent since the page loaded is still
+running. A job picked up after a reload does not disable it, and the server
+does not check at all.
 
 Order in `deleteProject`:
 
 1. `mediaStore().deleteAll(id)`. Reference objects are public by URL, so
    they go first. A store error (including a partial `R2_*` configuration)
-   throws and leaves the project, its folder, and its media in place.
-2. Take directories whose `take.json` has `project` equal to that id,
-   including `output` video files beside the log. A missing or unreadable
-   `take.json` is skipped. Takes for other projects stay.
-3. `<data>/projects/<id>/` (the cast tree).
+   throws and leaves the project and its folder in place, so the delete can be
+   retried.
+2. The project's take folders, videos included, then its take index
+   (`src/lib/takeIndex.ts`). Takes for other projects stay.
+3. `<data>/projects/<id>/`, then its Screen Test history if that is elsewhere
+   (`default`).
 4. If that was the last project, a new empty `default` / `Default` is created
    and selected. Otherwise, when the deleted id was active, `activeId`
    becomes the first project still in the list.
 
-This browser's Dailies key for that id is cleared by Studio after a
-successful delete. Another browser's Dailies key is not. Screen Test history,
-the stage layout, and the pose library are not deleted.
+After a successful delete, Studio clears that project's Dailies and stage
+layout in this browser. Other browsers keep theirs. The pose library and the
+recording snapshots are not deleted.
 
 ## Cast across projects
 
@@ -122,19 +128,23 @@ in that stretch deletes the new member folder and leaves the source roster
 unchanged. `move` deletes the source member only after that copy is in place.
 Copying the same member twice creates two independent ids.
 
-The stage stores `castId` on the mannequin inside the shared layout, and
-copies the mannequin color onto that member's `stageColor` in whichever
-roster is active at assign time. Screen Test's "this is a /stage photo" path
-selects members by `stageColor` on the active roster. After a project switch
-the figures on screen can still name ids from the previous roster, while
-Screen Test reads the new roster's colors.
+The stage stores `castId` on the mannequin in the project's layout, and keeps
+each member's `stageColor` in that project's roster matching the mannequin they
+stand on. Screen Test's "this is a /stage photo" path selects members by
+`stageColor`. Two things follow:
+
+- A moved member has a new id, so a mannequin assigned to the old one no longer
+  matches anyone.
+- The layout is per browser but the roster is shared. Opening the stage in
+  another browser sets `stageColor` from that browser's layout.
 
 ## Code
 
-- `src/lib/projectStore.ts` — list, create, rename, delete, `resolveProjectId`, `withProject`.
+- `src/lib/projectStore.ts` — list, create, rename, delete, `resolveProjectId`, `withProject`, `screenTestDir`.
 - `src/lib/projects.ts`, `src/components/ProjectPicker.tsx`, `src/components/Studio.tsx` — the only UI that switches the active project.
-- `src/lib/castStore.ts` — roster path and `transferMember`. `src/app/api/cast` uses `withProject`.
+- `src/lib/castStore.ts` — roster path and `transferMember`.
 - `src/lib/history.ts` — per-project Dailies keys.
-- `src/lib/takeLog.ts`, `src/lib/mediaStore.ts`, `src/lib/mediaReference.ts` — take rows and public reference objects.
-- `src/lib/screenTestStore.ts` — one history, not per project.
-- `src/lib/stageSnapshots.ts` — `STAGE_LAYOUT_KEY`.
+- `src/lib/takeLog.ts`, `src/lib/takeIndex.ts` — take records and each project's list of them.
+- `src/lib/mediaStore.ts`, `src/lib/mediaReference.ts` — public reference objects.
+- `src/lib/screenTestStore.ts` — each project's Screen Test history.
+- `src/lib/stageSnapshots.ts` — `stageLayoutKey`. `src/components/stage/StageSceneClient.tsx` picks the project the stage opens.
