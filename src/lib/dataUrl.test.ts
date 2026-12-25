@@ -23,6 +23,12 @@ describe("parseDataUrl", () => {
     expect(parseDataUrl("https://example.com/a.png", "jpg")).toBeNull();
   });
 
+  it("maps an uppercase MIME onto the lowercase extension", () => {
+    const parsed = parseDataUrl("data:IMAGE/JPEG;base64,cGhvdG8=", "bin");
+    expect(parsed).toMatchObject({ mime: "IMAGE/JPEG", ext: "jpg" });
+    expect(parsed?.buffer.toString()).toBe("photo");
+  });
+
   it("maps jpeg and the browser wav/mp3 aliases onto stored extensions", () => {
     expect(parseDataUrl("data:image/jpeg;charset=utf-8;base64,cGhvdG8=", "bin")?.ext).toBe("jpg");
     expect(parseDataUrl("data:AUDIO/X-WAV;base64,cGhvdG8=", "bin")?.ext).toBe("wav");
@@ -36,6 +42,8 @@ describe("contentType", () => {
     expect(contentType("png")).toBe("image/png");
     expect(contentType("a.jpeg")).toBe("image/jpeg");
     expect(contentType("mp4")).toBe("video/mp4");
+    expect(contentType("clip.MOV")).toBe("video/quicktime");
+    expect(contentType("photo.JPEG")).toBe("image/jpeg");
     expect(contentType("xyz")).toBe("application/octet-stream");
   });
 });
