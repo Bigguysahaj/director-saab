@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { createProject, listProjects } from "./projectStore";
+import { createProject, listProjects, renameProject, setActiveProject } from "./projectStore";
 import { createMember, readMemberFile, readRoster } from "./castStore";
 
 let root: string;
@@ -62,6 +62,23 @@ describe("projectStore", () => {
     await createProject("Gini-first-vid");
     await expect(createProject("gini-first-vid")).rejects.toThrow(/already/i);
     await expect(createProject("Default")).rejects.toThrow(/already/i);
+  });
+
+  it("two projects created together with the same name give one project", async () => {
+    await listProjects();
+    const results = await Promise.allSettled([createProject("Film"), createProject("Film")]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((r) => r.status === "rejected")?.reason.message).toMatch(/already exists/i);
+    expect((await listProjects()).projects.map((p) => p.name)).toEqual(["Default", "Film"]);
+  });
+
+  it("a project rename and switching the active project made together both survive", async () => {
+    const a = await createProject("A");
+    await createProject("B");
+    await Promise.all([renameProject(a.id, "A2"), setActiveProject(a.id)]);
+    const { projects, activeId } = await listProjects();
+    expect(projects.map((p) => p.name)).toEqual(["Default", "A2", "B"]);
+    expect(activeId).toBe(a.id);
   });
 
   it("folds punctuation and accents into one slug and rejects a name with no letters or digits", async () => {
