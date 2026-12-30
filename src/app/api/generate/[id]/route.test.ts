@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/openrouter", () => ({ pollVideoJob: vi.fn(), fetchVideoContent: vi.fn() }));
 
 import { fetchVideoContent, pollVideoJob } from "@/lib/openrouter";
-import { logSubmittedTake, readTake, readTakeOutput } from "@/lib/takeLog";
+import { logSubmittedTake, readTake, readTakeOutput, recordTakeResult } from "@/lib/takeLog";
 import type { PollJobResponse } from "@/lib/types";
 import { GET } from "./route";
 
@@ -32,7 +32,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-const get = () => GET(new Request("http://x/api/generate/job-1"), { params: Promise.resolve({ id: "job-1" }) });
+const get = (id = "job-1") => GET(new Request(`http://x/api/generate/${id}`), { params: Promise.resolve({ id }) });
 const answer = (poll: Partial<PollJobResponse>) =>
   vi.mocked(pollVideoJob).mockResolvedValue({ id: "job-1", ...poll } as PollJobResponse);
 const runLater = async () => {
@@ -72,5 +72,29 @@ describe("GET /api/generate/[id]", () => {
 
     await runLater();
     expect((await readTake("job-1")).status).toBe("pending");
+  });
+
+  it("a saved take still loads when OpenRouter no longer has the job", async () => {
+    await recordTakeResult("job-1", { status: "completed", cost: 0.42 }, async () => new Response("video"));
+    vi.mocked(pollVideoJob).mockRejectedValue(new Error("OpenRouter poll video job failed (404)"));
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: "job-1", status: "completed", usage: { cost: 0.42 } });
+  });
+
+  it("still asks OpenRouter when the record can't answer", async () => {
+    answer({ status: "completed", usage: { cost: 0.42 } });
+    vi.mocked(fetchVideoContent).mockImplementation(async () => new Response("video"));
+
+    // Completed, but its video was never saved.
+    const file = path.join(root, "takes", "job-1", "take.json");
+    await writeFile(file, JSON.stringify({ ...(await readTake("job-1")), status: "completed" }));
+    expect(await (await get()).json()).toMatchObject({ status: "completed", usage: { cost: 0.42 } });
+    await runLater();
+    expect(await readTakeOutput("job-1")).toMatchObject({ video: Buffer.from("video") });
+
+    const unlogged = await get("job-unlogged");
+    expect(unlogged.status).toBe(200);
+    expect(await unlogged.json()).toMatchObject({ status: "completed", usage: { cost: 0.42 } });
   });
 });
