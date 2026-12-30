@@ -33,6 +33,7 @@ Why, and the numbers behind them: `docs/ci-audit.md`.
 5. **Tests come with the change they protect.** No PRs that only raise coverage.
 6. **A test that is flaky twice gets an issue.** Fix it, or ask the owner before removing it.
 7. **Moving code to make it testable is its own issue**, never hidden in a test PR.
+8. **Browser tests run on a PR only with the `run-e2e` label.** Add it when we want them; without it they are skipped. They always run on `main`.
 
 # Working in parallel (agents and worktrees)
 
