@@ -61,6 +61,10 @@ export async function reserveTakeNumber(project: string | null, id: string): Pro
   });
 }
 
+export async function projectTakeIds(project: string): Promise<string[]> {
+  return (await readIndex(project)).ids;
+}
+
 /** Removes every take sent from the project, then its index. */
 export async function deleteProjectTakes(project: string): Promise<void> {
   await inTurn(indexPath(project), async () => {
