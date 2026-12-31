@@ -171,9 +171,9 @@ export async function recordTakeResult(
 ): Promise<void> {
   const take = await readTake(id);
   const store = mediaStore();
-  let output = take.output;
-  if (result.status === "completed" && !(output && isR2Key(output))) {
-    const name = output ?? videoName(take);
+  let saved: string | undefined;
+  if (result.status === "completed" && !(take.output && isR2Key(take.output))) {
+    const name = take.output ?? videoName(take);
     const outputPath = path.join(takeDir(id), name);
     if (!(await exists(outputPath))) {
       // One key per take, so two server instances copying the same video write
@@ -188,15 +188,15 @@ export async function recordTakeResult(
         savingOutput.set(id, saving);
       }
       await saving;
-      output = store.r2 ? key : name;
+      saved = store.r2 ? key : name;
     }
   }
   await storage().updateTake(id, {
     status: result.status,
-    // Left alone when unknown: another poll may have saved it during the copy.
-    ...(result.cost !== undefined && { cost: result.cost }),
     error: result.error ?? null,
-    output,
+    // Left alone when unknown: another poll may have saved them during the copy.
+    ...(result.cost !== undefined && { cost: result.cost }),
+    ...(saved && { output: saved }),
   });
 }
 

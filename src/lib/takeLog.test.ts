@@ -10,13 +10,19 @@ const store = vi.hoisted(() => ({ delete: vi.fn(), deleteAll: vi.fn() }));
 vi.mock("./mediaStore", async (original) => ({ ...(await original<typeof import("./mediaStore")>()), mediaStore: () => store }));
 // Every path the store reads, so a test can check what it didn't read.
 const reads = vi.hoisted(() => [] as string[]);
+// Runs before each "does the video exist?" check, so a test can hold one there.
+const videoCheck = vi.hoisted(() => ({ before: async () => {} }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
   const readFile = (...args: Parameters<typeof fs.readFile>) => {
     reads.push(String(args[0]));
     return fs.readFile(...args);
   };
-  return { ...fs, readFile };
+  const stat = async (file: string) => {
+    if (file.endsWith(".mp4")) await videoCheck.before();
+    return fs.stat(file);
+  };
+  return { ...fs, readFile, stat };
 });
 
 import { logSubmittedTake, readTake, recordTakeResult, setKept } from "./takeLog";
@@ -149,6 +155,29 @@ describe("takeLog", () => {
     expect((await readFile(path.join(takeDir("job-race"), output))).toString()).toBe("video-out");
     // Written via a temp file; nothing half-written is left behind.
     expect((await readdir(takeDir("job-race"))).filter((f) => f.includes("tmp"))).toEqual([]);
+  });
+
+  it("a second completed poll doesn't erase the saved video name", async () => {
+    await logSubmittedTake({ id: "job-late", request });
+    const fetchOutput = async () => new Response("video-out");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const late = await new Promise<{ done: Promise<void> }>((atCheck) => {
+      videoCheck.before = () => {
+        videoCheck.before = async () => {};
+        atCheck({ done });
+        return held;
+      };
+      const done = recordTakeResult("job-late", { status: "completed" }, fetchOutput);
+    });
+
+    // The late poll has read the take, and now waits while another one finishes.
+    await recordTakeResult("job-late", { status: "completed" }, fetchOutput);
+    const { output } = await readTake("job-late");
+    expect(output).toMatch(/\.mp4$/);
+    release();
+    await late.done;
+    expect((await readTake("job-late")).output).toBe(output);
   });
 
   it("leaves no output after a failed download, and the next poll retries", async () => {
