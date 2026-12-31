@@ -58,7 +58,7 @@ The browser still sends `data:` URLs through `/api/generate`, and the server upl
 - `src/app/api/models` — proxies the live model catalog (falls back to `src/lib/models.ts` if no key is set or the call fails).
 - `src/app/api/generate` — submits a job (`POST /api/v1/videos`), first swapping `data:` references for public R2 or local storage links.
 - `src/app/api/media/[project]/[filename]` — serves those stored references to OpenRouter.
-- `src/app/api/generate/[id]` — polls job status, and saves the finished video to the take log.
+- `src/app/api/generate/[id]` — polls job status, and saves the finished video to the take log. Once a take has failed or its video is saved, it answers from the log without asking OpenRouter.
 - `src/app/api/generate/[id]/content` — redirects to the finished video in R2, or serves it from disk. Until a copy is saved it streams from OpenRouter, since OpenRouter's content endpoint needs the same `Authorization` header as the rest of the API (it can't be linked to directly from the browser).
 - `src/lib/imageProvider.ts` — image calls. A `modelark/…` id goes to ModelArk; anything else goes to OpenRouter. A missing key for that provider is a 501.
 - `src/app/api/character-sheet`, `src/app/api/image-edit`, `src/app/api/screen-test` — paid image jobs (a 9-shot sheet grid, one sheet edit, a screen test).
