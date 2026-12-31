@@ -76,6 +76,18 @@ describe("castStore shot model", () => {
   });
 });
 
+describe("castStore changes made together", () => {
+  it("a rename and a stage colour change made together both survive", async () => {
+    const { activeId } = await listProjects();
+    const member = await createMember(activeId, "Ana");
+    await Promise.all([
+      updateMember(activeId, member.id, { name: "Gini" }),
+      updateMember(activeId, member.id, { stageColor: "#ff0000" }),
+    ]);
+    expect(await readRoster(activeId)).toMatchObject([{ name: "Gini", stageColor: "#ff0000" }]);
+  });
+});
+
 const png = (text: string) => `data:image/png;base64,${Buffer.from(text).toString("base64")}`;
 
 describe("castStore shot files", () => {
@@ -99,6 +111,14 @@ describe("castStore candidate sheets", () => {
     await updateMember(activeId, member.id, { sheetDataUrl: png("main") });
     return { projectId: activeId, id: member.id };
   }
+
+  it("two sheet candidates added together are both kept", async () => {
+    const { projectId, id } = await sheetMember();
+    await Promise.all(["c1", "c2"].map((c) => updateMember(projectId, id, { addCandidateDataUrl: png(c) })));
+    const [saved] = await readRoster(projectId);
+    const contents = await Promise.all(saved.candidates!.map(async (f) => (await readMemberFile(projectId, id, f)).toString()));
+    expect(contents.sort()).toEqual(["c1", "c2"]);
+  });
 
   it("adds, promotes and deletes candidates", async () => {
     const { projectId, id } = await sheetMember();

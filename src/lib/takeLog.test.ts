@@ -200,6 +200,15 @@ describe("takeLog", () => {
     await expect(setKept("nope", true)).rejects.toThrow();
   });
 
+  it("a keep mark and a result saved at the same instant both survive", async () => {
+    await logSubmittedTake({ id: "job-both", request });
+    await Promise.all([
+      setKept("job-both", true),
+      recordTakeResult("job-both", { status: "failed", error: "x" }, vi.fn()),
+    ]);
+    expect(await readTake("job-both")).toMatchObject({ kept: true, status: "failed", error: "x" });
+  });
+
   it("rejects ids that could escape the takes folder", async () => {
     await expect(logSubmittedTake({ id: "../evil", request })).rejects.toThrow();
     await expect(logSubmittedTake({ id: "job/1", request })).rejects.toThrow(/invalid take id/i);

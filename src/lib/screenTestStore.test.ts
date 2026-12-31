@@ -58,6 +58,12 @@ describe("screenTestStore history", () => {
     expect(await readFile(file, "utf8")).toBe("{");
   });
 
+  it("two screen tests saved together are both kept", async () => {
+    const meta = { model: "m", inputs: { kind: "edit" as const, cast: [], image: true } };
+    await Promise.all(["one", "two"].map((prompt) => saveScreenTest("film-a", png(prompt), 0.01, { ...meta, prompt })));
+    expect((await listScreenTests("film-a")).map((e) => e.prompt).sort()).toEqual(["one", "two"]);
+  });
+
   it("lists only the active project's screen tests", async () => {
     const meta = { model: "m", inputs: { kind: "edit" as const, cast: [], image: true } };
     const a = await saveScreenTest("film-a", png("a"), 0.01, { ...meta, prompt: "for A" });

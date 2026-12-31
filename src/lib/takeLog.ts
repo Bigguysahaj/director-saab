@@ -3,9 +3,9 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseDataUrl } from "./dataUrl";
 import { isR2Key, mediaStore, r2Url } from "./mediaStore";
-import { dataRoot, exists } from "./projectStore";
-import { reserveTakeNumber } from "./takeIndex";
-import { writeJson } from "./writeJson";
+import { takeDir } from "./diskPaths";
+import { exists } from "./projectStore";
+import { storage } from "./storage";
 import type { GenerateRequest, GenerationStatus } from "./types";
 
 /**
@@ -43,17 +43,6 @@ export type LoggedTake = {
   output: string | null; // the video's filename, or its R2 key, once saved
   kept: boolean | null;
 };
-
-const ID_RE = /^[A-Za-z0-9_-]+$/;
-
-function takesRoot(): string {
-  return path.join(dataRoot(), "takes");
-}
-
-function takeDir(id: string): string {
-  if (!ID_RE.test(id)) throw new Error(`Invalid take id: ${id}`);
-  return path.join(takesRoot(), id);
-}
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -110,10 +99,9 @@ export async function logSubmittedTake({
 
   if (stage != null) await writeFile(path.join(dir, "stage.json"), JSON.stringify(stage, null, 2));
 
-  const take: LoggedTake = {
+  await storage().addTake({
     id,
     project,
-    takeNumber: await reserveTakeNumber(project, id),
     createdAt: Date.now(),
     model: request.model,
     prompt: request.prompt,
@@ -132,12 +120,16 @@ export async function logSubmittedTake({
     error: null,
     output: null,
     kept: null,
-  };
-  await writeTake(take);
+  });
 }
 
 export async function readTake(id: string): Promise<LoggedTake> {
-  return JSON.parse(await readFile(path.join(takeDir(id), "take.json"), "utf-8")) as LoggedTake;
+  return storage().getTake(id);
+}
+
+/** Every take sent from the project, oldest first. */
+export async function listTakesByProject(projectId: string): Promise<LoggedTake[]> {
+  return storage().listTakesByProject(projectId);
 }
 
 /** The take's saved video, as bytes from disk or a link to R2; null when there isn't one (or no such take). */
@@ -150,16 +142,6 @@ export async function readTakeOutput(id: string): Promise<{ filename: string; vi
   } catch {
     return null;
   }
-}
-
-async function writeTake(take: LoggedTake): Promise<void> {
-  await writeJson(path.join(takeDir(take.id), "take.json"), take);
-}
-
-/** Changes only the given fields of the record as it is now, so an update
- * made while a video was copying (a keep mark, say) isn't written over. */
-async function updateTake(id: string, fields: Partial<LoggedTake>): Promise<void> {
-  await writeTake({ ...(await readTake(id)), ...fields });
 }
 
 // Output downloads in progress, by take id, so two "completed" polls that
@@ -209,7 +191,7 @@ export async function recordTakeResult(
       output = store.r2 ? key : name;
     }
   }
-  await updateTake(id, {
+  await storage().updateTake(id, {
     status: result.status,
     // Left alone when unknown: another poll may have saved it during the copy.
     ...(result.cost !== undefined && { cost: result.cost }),
@@ -219,5 +201,5 @@ export async function recordTakeResult(
 }
 
 export async function setKept(id: string, kept: boolean): Promise<void> {
-  await updateTake(id, { kept });
+  await storage().updateTake(id, { kept });
 }

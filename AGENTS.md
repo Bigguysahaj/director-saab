@@ -20,6 +20,7 @@ Follow this for every feature, fix, or idea that turns into work — including w
 5. **Build to green.** Implement until those tests pass. Report honestly if they don't.
 6. **Focused PR.** One PR per issue, branch named `fix/<problem>` or `feat/<feature>`, PR title starts with the ticket ID, body links the issue (`Closes #n`).
 7. **Stale tests.** If a test or eval no longer earns its place, ask the owner before removing it; remove only on approval.
+8. **Out of scope means a new issue, not a fix.** If you find a bug or improvement the current issue doesn't cover, don't change it, however small. Open an issue for it then and there (step 1), tell the owner its number, and carry on with the task. If it blocks the task, ask the owner first.
 
 # Test rules
 
@@ -32,6 +33,7 @@ Why, and the numbers behind them: `docs/ci-audit.md`.
 5. **Tests come with the change they protect.** No PRs that only raise coverage.
 6. **A test that is flaky twice gets an issue.** Fix it, or ask the owner before removing it.
 7. **Moving code to make it testable is its own issue**, never hidden in a test PR.
+8. **Browser tests run on a PR only with the `run-e2e` label.** Add it when we want them; without it they are skipped. They always run on `main`.
 
 # Working in parallel (agents and worktrees)
 

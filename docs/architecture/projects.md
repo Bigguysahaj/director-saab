@@ -80,6 +80,13 @@ to `Season 1` and creating `Pilot` again yields id `pilot-2`.
 renaming it (`src/lib/writeJson.ts`). A reader sees the previous file or the
 finished one.
 
+Projects, cast, takes and Screen Test history are all read and changed through
+one interface, `RecordStorage` (`src/lib/storageTypes.ts`). `src/lib/diskStorage.ts`
+implements it with these JSON files. Each change to a file waits for the one
+before it (`src/lib/inTurn.ts`) and is applied to what is there by then, so
+parallel changes both survive, and two projects can't be created with one
+name. This holds within one server process, not across several.
+
 ## HTTP
 
 `/api/projects`:
@@ -143,9 +150,11 @@ stand on. Screen Test's "this is a /stage photo" path selects members by
 
 ## Code
 
-- `src/lib/projectStore.ts` — list, create, rename, delete, `resolveProjectId`, `withProject`, `screenTestDir`.
+- `src/lib/projectStore.ts` — list, create, rename, delete, `resolveProjectId`, `withProject`.
 - `src/lib/projects.ts`, `src/components/ProjectPicker.tsx`, `src/components/Studio.tsx` — the only UI that switches the active project.
-- `src/lib/castStore.ts` — roster path and `transferMember`.
+- `src/lib/storage.ts`, `src/lib/storageTypes.ts`, `src/lib/diskStorage.ts` — the records, behind one interface.
+- `src/lib/diskPaths.ts` — project, cast, Screen Test and take folders.
+- `src/lib/castStore.ts` — cast images and `transferMember`.
 - `src/lib/history.ts` — per-project Dailies keys.
 - `src/lib/takeLog.ts`, `src/lib/takeIndex.ts` — take records and each project's list of them.
 - `src/lib/mediaStore.ts`, `src/lib/mediaReference.ts` — media in R2, and public reference files.

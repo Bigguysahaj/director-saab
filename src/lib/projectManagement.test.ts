@@ -18,7 +18,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 import * as projects from './projectStore';
 import * as cast from './castStore';
-import { logSubmittedTake } from './takeLog';
+import { listTakesByProject, logSubmittedTake } from './takeLog';
 let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), 'eng007-')); vi.stubEnv('DIRECTOR_DATA_DIR', root); });
 afterEach(async () => { storage.duringWrite = null; vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
@@ -151,6 +151,19 @@ it('skips an id already used by a differently named project', async () => {
   ]);
   expect((await cast.readRoster('pilot-2')).map(m => m.name)).toEqual(['Extra']);
   expect(await cast.readRoster(again.id)).toEqual([]);
+});
+
+it('deleting a project removes only its own takes', async () => {
+  const { source, target } = await fixture();
+  for (const [id, project] of [['a1', source.id], ['b1', target.id], ['a2', source.id]]) {
+    await logSubmittedTake({ id, project, request: { model: 'test', prompt: 'take' } });
+  }
+  const idsOf = async (project: string) => (await listTakesByProject(project)).map(t => t.id);
+  expect(await idsOf(source.id)).toEqual(['a1', 'a2']);
+  await projects.deleteProject(source.id);
+  expect(await idsOf(source.id)).toEqual([]);
+  await expect(stat(path.join(root, 'takes', 'a1'))).rejects.toThrow();
+  expect(await idsOf(target.id)).toEqual(['b1']);
 });
 
 it('an unreadable or mid-write take log does not block deleting a project', async () => {
